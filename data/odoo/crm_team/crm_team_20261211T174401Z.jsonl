@@ -1,0 +1,9 @@
+{"id": 1, "name": "Sales", "user_id": 2, "user_id_name": "Administrator", "active": true, "write_date": "2026-12-11 17:43:29", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 2, "name": "Website", "user_id": null, "user_id_name": null, "active": false, "write_date": "2026-12-11 17:43:29", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 3, "name": "Point of Sale", "user_id": null, "user_id_name": null, "active": false, "write_date": "2026-12-11 17:43:29", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 4, "name": "B2B AMBA", "user_id": 5, "user_id_name": "Lucia Fernandez", "active": true, "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 5, "name": "B2B Centro", "user_id": 6, "user_id_name": "Martin Gomez", "active": true, "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 6, "name": "B2B Costa", "user_id": 7, "user_id_name": "Tomas Herrera", "active": true, "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 7, "name": "B2B Cuyo", "user_id": 8, "user_id_name": "Valentina Rossi", "active": true, "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 8, "name": "B2B NOA", "user_id": 9, "user_id_name": "Joaquin Paz", "active": true, "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 9, "name": "B2B Patagonia", "user_id": 10, "user_id_name": "Camila Ortiz", "active": true, "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}

@@ -1,0 +1,50 @@
+# Declarative Automation Bundle (formerly Databricks Asset Bundle) for the retail demo.
+# Optional: everything here can also be created by hand in the UI (see README, steps 4 and 7).
+#
+#   databricks auth login --host https://<your-workspace-url>
+#   databricks bundle validate
+#   databricks bundle deploy
+#   databricks bundle run retail_daily
+
+bundle:
+  name: retail-demo
+
+resources:
+  pipelines:
+    retail_pipeline:
+      name: retail-demo-pipeline
+      catalog: workspace
+      schema: retail_demo
+      serverless: true
+      channel: CURRENT
+      libraries:
+        - file:
+            path: ./src/pipeline/retail_pipeline.sql
+        - file:
+            path: ./src/pipeline/crm_pipeline.sql
+
+  jobs:
+    retail_daily:
+      name: retail-demo-daily
+      description: Refresh the sales pipeline, then retrain the demand forecast and score the next 28 days
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"
+        timezone_id: America/Argentina/Cordoba
+        pause_status: PAUSED   # unpause to run every day at 06:00
+      tasks:
+        - task_key: refresh_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.retail_pipeline.id}
+        - task_key: demand_forecast
+          depends_on:
+            - task_key: refresh_pipeline
+          notebook_task:
+            notebook_path: ./src/04_demand_forecast.py
+            base_parameters:
+              catalog: workspace
+              schema: retail_demo
+
+targets:
+  dev:
+    mode: development
+    default: true

@@ -1,2 +1,214 @@
 # retailForecast
-Demo project to use Databricks and Odoo CRM for retail forecasting
+
+**Retail sales use case on Databricks: pipeline, dashboard and demand forecast, with Odoo CRM.**
+
+This README is the project's design document, also kept as a [shared doc](https://claude.ai/artifact/L9JYRVJQ7TsiWuRmA3JGy7).
+
+## Goal
+
+This example combines two years of daily store sales from a fictional retail chain with its B2B sales pipeline, which regional teams run in **Odoo 19 Community CRM**. Both sources become governed tables in one lakehouse. Business users see them through a dashboard and Genie, and a model forecasts store demand for the next 28 days. It runs in Databricks Free Edition plus Odoo on a laptop, with synthetic data only, so anyone in the organization can reproduce it. The code lives in this repository.
+
+It answers six business questions:
+
+- How are revenue, units and margin trending, by region, store and category?
+- Which promotions actually lift sales, and by how much?
+- How much of each product will each store sell over the next four weeks?
+- Where is the forecast least reliable, so planners know where to double-check?
+- How big is the open B2B pipeline per region and stage, and which industries do we win most often?
+- How do B2B contracts won compare with retail revenue, store by store?
+
+It exercises the platform areas from the Databricks platform overview: Unity Catalog, Lakeflow pipelines, Databricks SQL, AI/BI Dashboards, Genie, MLflow and Lakeflow Jobs. It also shows a common integration pattern: an operational system (Odoo) extracted incrementally into the lakehouse and joined with other data.
+
+## Architecture
+
+![Architecture: store sales and Odoo CRM meet in one Lakeflow pipeline that feeds the dashboard, Genie and the forecast](docs/architecture.png)
+
+Store sales arrive as CSV files, and Odoo CRM records arrive as JSON Lines files written by an incremental extract. Both land in the same Unity Catalog volume. One Lakeflow pipeline refines them into bronze, silver and gold tables, where CRM opportunities are joined with stores and their sales. The gold tables and the metric view feed the dashboard and Genie. The forecast notebook trains on silver sales and writes its forecast back as a gold table. A daily job runs the pipeline and then the forecast, and Unity Catalog governs every step.
+
+## Data model
+
+The synthetic chain has 12 stores in 6 regions of Argentina and 40 products in 5 categories, with daily sales from 1 January 2025 to 30 November 2026: 335,520 rows, about 41 million USD of revenue. Prices are in USD to keep the example free of inflation effects.
+
+| Source file | Rows | Key columns |
+| --- | --- | --- |
+| stores.csv | 12 | store\_id, store\_name, city, region, store\_format (Street, Mall, Outlet), size\_sqm, open\_date |
+| products.csv | 40 | product\_id, product\_name, category, brand, unit\_price, unit\_cost |
+| promotions.csv | 192 | promo\_id, product\_id, region (empty = chain-wide), start\_date, end\_date, discount\_pct |
+| sales\_YYYY\_MM.csv (23 files) | 335,520 | sale\_date, store\_id, product\_id, units\_sold, unit\_price, discount\_pct, net\_revenue |
+
+The generator builds in realistic patterns so the dashboard and the model have something to find:
+
+- **Weekly cycle**: Saturday sells about 50% more than Monday.
+- **Southern Hemisphere summer**: beverages peak in January, sunscreen swings strongly, and the coastal store (Mar del Plata) gains up to 45% in summer.
+- **Calendar**: national holidays lower traffic, and 15–24 December is a pre-Christmas peak.
+- **Growth**: 4% to 13% a year, depending on the region.
+- **Promotions**: lift depends on the discount and the category. Promotions are planned through 28 December 2026, so the forecast can use them.
+- **Bad rows on purpose**: 167 rows without a store and 168 with negative units, for the pipeline's quality rules to catch.
+
+**B2B sales in Odoo CRM.** The chain also sells monthly supply contracts to restaurants, hotels, cafes, offices, schools, gyms and caterers through six regional teams. They use the standard CRM app of Odoo 19 Community, with no custom modules. Two standard features carry the link to the retail model:
+
+- **Store:** a CRM tag on each opportunity names the store that serves the account, for example “S04 Nueva Cordoba”.
+- **Industry:** a contact tag on each company gives its industry.
+
+`odoo/seed_odoo_crm.py` loads 150 companies and 700 opportunities opened between January 2025 and November 2026. Of those, 329 were won, 330 were lost and 41 are still open. `expected_revenue` is the expected monthly contract value in USD.
+
+| Odoo model | Records | Fields extracted |
+| --- | --- | --- |
+| crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, write\_date |
+| res.partner (companies) | 151 | name, city, country, industry tag, email, write\_date |
+| crm.tag, res.partner.category | 12, 7 | store tags, industry tags |
+| crm.stage, crm.team, crm.lost.reason, res.users | 4, 9, 5, 7 | lookup names |
+
+Win rates differ by design so the analysis has something to find. Cafes win 69% of the time and schools 28%. By region, Patagonia wins 59% and Costa 35%. Price and competitors explain two thirds of lost deals.
+
+## Pipeline
+
+One Lakeflow Spark Declarative Pipeline (sales part: `src/pipeline/retail_pipeline.sql`, about 120 lines of SQL) turns the CSV files into governed tables in `workspace.retail_demo`, following the bronze, silver and gold layers. It runs on serverless compute, and Lakeflow works out the order from the table dependencies.
+
+| Layer | Table | Type | What it holds |
+| --- | --- | --- | --- |
+| Bronze | bronze\_sales | Streaming table | Sales rows as they arrived, plus source file and load time. Auto Loader reads only new files |
+| Silver | silver\_sales | Streaming table | Validated sales. Three expectations drop rows without a store, with negative units or without a date |
+| Silver | dim\_store, dim\_product, dim\_promotion | Materialized views | Typed reference data from the CSV files |
+| Gold | gold\_daily\_sales | Materialized view | One row per day, store and product with revenue, cost and gross margin, joined with names and attributes |
+| Gold | gold\_promo\_lift | Materialized view | Average units on promotion vs. without, per product and discount level |
+
+The expectations drop the 335 bad rows on the first run. The pipeline UI shows how many rows each rule rejected, so data quality is visible without extra code. Because Unity Catalog records lineage automatically, the Catalog page shows each gold table traced back to the original CSV files.
+
+To see incremental loading, the generator can hold back the last month. A second run then reads only that month's file.
+
+**Getting data out of Odoo.** `odoo/odoo_extract.py` reads Odoo through its JSON-2 API: an API key, one HTTPS call per model, and no direct database access.
+
+- **Incremental:** each run asks only for records changed since the previous run, using a `write_date` watermark. Archived records are included, so lost deals arrive too.
+- **Flattened:** each link to another record becomes an id column plus a name column, and Odoo's `false` for empty fields becomes null.
+- **Output:** one JSON Lines file per model and run, uploaded to `/Volumes/workspace/retail_demo/raw/odoo/` with the Databricks SDK.
+
+The extract runs where it can reach Odoo, such as a laptop or a server on the same network. Free Edition cannot open connections to a private Odoo server, so the files are pushed to it, not pulled.
+
+The JSON-2 API was introduced in Odoo 19. Odoo 19 still accepts the older XML-RPC and JSON-RPC APIs, but has deprecated them, and Odoo plans to remove them in Odoo 22. Hard deletes in Odoo are not captured; only archived records are.
+
+**CRM tables** (`src/pipeline/crm_pipeline.sql`, a second source file in the same pipeline):
+
+| Layer | Table | Type | What it holds |
+| --- | --- | --- | --- |
+| Bronze | bronze\_odoo\_crm\_lead, bronze\_odoo\_res\_partner | Streaming tables | Every extracted record version, read incrementally from the JSON Lines files |
+| Silver | silver\_crm\_opportunities | Materialized view | Latest version of each opportunity (highest write\_date wins); rejects negative amounts |
+| Silver | dim\_crm\_customer, dim\_crm\_tag, dim\_crm\_industry | Materialized views | Companies with industry; tags with the store code parsed from the name |
+| Gold | gold\_crm\_opportunities | Materialized view | Each opportunity with industry, serving store, region, status (won, lost, open), weighted value and days to close |
+| Gold | gold\_store\_b2b\_monthly | Materialized view | Per store and month: retail revenue from gold\_daily\_sales next to B2B deals won, lost and their contract value |
+
+The last table is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
+
+## Dashboard and Genie
+
+Business users get two ways in: a published AI/BI dashboard for the regular view, and a Genie space for their own questions. Both read the same KPI definitions.
+
+**One definition per KPI.** The metric view `sales_metrics` defines revenue, units sold, gross margin, margin %, average selling price and the share of revenue sold on promotion. These are defined once, on top of `gold_daily_sales`. Dashboards, Genie and ad hoc SQL query it with `MEASURE(revenue)`, so they cannot disagree.
+
+**Dashboard “Retail sales and demand”** (ten datasets on three pages, in `src/03_dashboard_queries.sql`):
+
+| Widget | Shows |
+| --- | --- |
+| KPI counters | Revenue, units, gross margin and margin % for the last 30 days, with change vs. the previous 30 |
+| Monthly revenue by category | Line chart, January 2025 onward: summer and December peaks per category |
+| Store scorecard | Revenue, units, margin % and promotion share per store, plus revenue by region |
+| Promotion lift | Extra units per discount level and category. In this data, a 30% discount lifts Snacks by about 130% but Dairy by about 55% |
+| Actual vs. forecast | Last 12 weeks of actual units and the next 4 weeks of forecast, by category |
+| Forecast watchlist | The 20 store–product pairs with the largest backtest error |
+
+The B2B page uses the Odoo CRM tables:
+
+| Widget | Shows |
+| --- | --- |
+| Open pipeline | Open opportunities, total and weighted value, by region and stage |
+| Retail vs. B2B by quarter | Retail revenue as bars and new B2B monthly contract value as a line, filterable by region |
+| B2B win rate | Win rate and average days to win, by industry and region |
+| Lost reasons | Deals lost and their monthly value, by reason |
+
+**Genie space “Retail sales assistant”** (`genie/genie_space_setup.md`). It covers the metric view, the gold tables (including the two CRM tables), the forecast and its accuracy table. Its instructions tell Genie that expected\_revenue is a monthly contract value and that retail revenue and B2B contract value must never be added together. It has instructions on business rules (USD, net revenue, summer months, how to read the error metrics), nine sample questions and one trusted SQL query. Typical questions: “Which 5 products grew the most in the last 3 months?” or “What is the forecast for Cola 2.25L at Cordoba Shopping over the next two weeks?”. Once published, the dashboard and the Genie space both show up for business users in Genie One.
+
+## Demand forecast
+
+A single gradient-boosting model forecasts daily units for all 480 store–product pairs, 28 days ahead. In the backtest it cuts the error by 13% against a seasonal-naive baseline, and by 29% on promotion days.
+
+**Features.** Every sales-based feature looks back at least 28 days, so the same model scores any day in the next four weeks without feeding its own forecasts back in.
+
+- **Past sales:** sales on the same weekday 4 to 7 weeks earlier and one year earlier, plus the average of the last 7 and 28 days, shifted back 28 days.
+- **Calendar:** day of week, month, day of year, holiday flag and the pre-Christmas peak.
+- **Planned promotions:** the discount for that day, known in advance from `dim_promotion`.
+- **Store and product:** store, product, category, region and store format.
+
+**Model.** A scikit-learn HistGradientBoostingRegressor with Poisson loss, wrapped in a Pipeline with its encoder (`src/forecast_lib.py`). It uses only standard scikit-learn classes, so Unity Catalog can register it and Model Serving can serve it without custom code.
+
+**Backtest.** The model trains on data through 2 November 2026 and is tested on the last 28 days, 3–30 November 2026. The baseline averages the same weekday 4 to 7 weeks earlier.
+
+| Metric | Model | Seasonal naive |
+| --- | --- | --- |
+| Daily WAPE (sum of absolute errors / sum of actual units) | 0.339 | 0.389 |
+| Daily bias (positive = over-forecast) | −2.1% | −10.2% |
+| WAPE on promotion days | 0.345 | 0.488 |
+| Weekly WAPE per store and product | 0.144 | — |
+
+Daily error stays high because the synthetic sales carry deliberate day-to-day noise. Weekly totals, the level at which replenishment is usually planned, are accurate to about 14%. Error per store–product ranges from 0.21 to 0.63 and is saved to `forecast_accuracy`, which feeds the dashboard's watchlist.
+
+**MLflow and Unity Catalog.** The notebook `src/04_demand_forecast.py` logs the backtest parameters, metrics and per-pair error table to the MLflow experiment `retail-demand-forecast`. It then retrains on all history and registers the model as `workspace.retail_demo.demand_forecast` with the alias `champion`. Finally it writes the next 28 days (1–28 December 2026) to `gold_demand_forecast`. The forecast shows the pre-Christmas week as the peak, about 47% above the first week of December.
+
+## How to run it
+
+The whole example runs in about 45 minutes: Databricks Free Edition for the lakehouse, and Docker on a laptop for Odoo. Everything uses the catalog `workspace` that Free Edition creates. On a full workspace, replace it with a catalog you can write to.
+
+**Databricks setup and sales data**
+
+1. Sign up for [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and open the workspace.
+2. Add this repository as a Git folder, or import its files. Keep `forecast_lib.py` next to the forecast notebook.
+3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`.
+4. Run `src/01_generate_data.py`: writes about 13 MB of sales CSV files into the volume.
+
+**Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`)
+
+5. Run `docker compose up -d` in `odoo/`, open http://localhost:8069, create the database `retail_crm` and install the CRM app.
+6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
+7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities.
+8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel.
+
+**Pipeline, model, dashboard and Genie**
+
+9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source, and run it.
+10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
+11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
+12. Create the Genie space following `genie/genie_space_setup.md`.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job.
+
+Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
+
+## Files and next steps
+
+The code and data in this repository:
+
+| Path | What it is |
+| --- | --- |
+| src/00\_setup.sql | Notebook: schema and volume |
+| src/01\_generate\_data.py | Notebook: synthetic sales data generator (also runs locally) |
+| src/pipeline/retail\_pipeline.sql | Lakeflow pipeline, sales part: bronze, silver, gold |
+| src/pipeline/crm\_pipeline.sql | Lakeflow pipeline, Odoo CRM part: bronze, silver, gold |
+| src/02\_metric\_view.sql | Notebook: metric view sales\_metrics |
+| src/03\_dashboard\_queries.sql | Ten dashboard datasets, with the widget for each |
+| src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
+| src/forecast\_lib.py | Feature and model code |
+| odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
+| odoo/seed\_odoo\_crm.py | Loads synthetic B2B CRM data into Odoo through the JSON-2 API |
+| odoo/odoo\_extract.py, odoo/odoo\_client.py | Incremental extract to JSON Lines and upload to the volume |
+| genie/genie\_space\_setup.md | Genie space tables, instructions and sample questions |
+| databricks.yml | Optional bundle: pipeline with both source files and a daily job |
+| data/ | Pre-generated sales CSV files and an Odoo CRM extract |
+
+**Tested so far.** The data generator, forecast code and MLflow flow ran locally. The Odoo scripts ran against an Odoo 19.0 Community server, including an incremental extract after an opportunity was marked won. The pipeline and dashboard SQL was checked with DuckDB on the same files and parsed for Databricks syntax, but has not yet run in a Databricks workspace.
+
+To turn this into a real pilot:
+
+- **Sales source:** replace the CSV files with the point-of-sale database through Lakeflow Connect, keeping the same silver and gold tables.
+- **Odoo at scale:** ingest Odoo's PostgreSQL database directly with the Lakeflow Connect PostgreSQL connector (Public Preview, change data capture). That needs network access from Databricks to the database and mapping Odoo's internal tables; the API extract avoids both.
+- **Schedule the extract:** run `odoo_extract.py` as a Lakeflow Job task in a workspace that can reach Odoo, instead of from a laptop.
+- **Access control:** add Unity Catalog row filters so each regional manager sees only their stores and B2B accounts.
+- **Use B2B in the forecast:** add won contracts as known future demand per store and category.
+- **Close the loop:** serve the model through Model Serving, or show the forecast in a Databricks App where planners adjust and approve orders.

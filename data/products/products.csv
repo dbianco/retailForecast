@@ -1,0 +1,41 @@
+product_id,product_name,category,brand,unit_price,unit_cost
+P001,Cola 2.25L,Beverages,Andes Fizz,9.63,5.23
+P002,Lemon Soda 1.5L,Beverages,Andes Fizz,8.82,4.46
+P003,Mineral Water 2L,Beverages,Sierra Pura,9.49,5.52
+P004,Sparkling Water 1.5L,Beverages,Sierra Pura,6.23,3.34
+P005,Orange Juice 1L,Beverages,Valle Sol,8.26,4.84
+P006,Iced Tea 500ml,Beverages,Valle Sol,3.89,2.16
+P007,Energy Drink 473ml,Beverages,Volt,10.19,5.75
+P008,Craft Beer 473ml,Beverages,Patagonia Lab,5.22,3.14
+P009,Potato Chips 150g,Snacks,Crunchy,9.67,4.54
+P010,Corn Puffs 120g,Snacks,Crunchy,1.96,0.91
+P011,Salted Peanuts 200g,Snacks,Mani Mani,9.32,5.1
+P012,Chocolate Bar 100g,Snacks,Cacao Sur,5.39,2.68
+P013,Alfajor Triple,Snacks,Cacao Sur,2.86,1.42
+P014,Cookies 300g,Snacks,Horno Viejo,8.53,4.21
+P015,Crackers 200g,Snacks,Horno Viejo,8.85,4.26
+P016,Granola Bar x6,Snacks,NutriVida,9.95,4.86
+P017,Whole Milk 1L,Dairy,La Pradera,8.67,5.63
+P018,Skim Milk 1L,Dairy,La Pradera,1.58,1.17
+P019,Yogurt 1kg,Dairy,La Pradera,8.9,6.58
+P020,Dulce de Leche 400g,Dairy,Estancia Real,7.47,4.85
+P021,Cream Cheese 300g,Dairy,Estancia Real,8.52,5.93
+P022,Butter 200g,Dairy,Estancia Real,9.53,6.85
+P023,Grated Cheese 150g,Dairy,Queseria Norte,7.37,4.96
+P024,Cheese Slices 200g,Dairy,Queseria Norte,6.09,4.02
+P025,Dish Soap 750ml,Household,Brillo,10.46,5.94
+P026,Laundry Detergent 3L,Household,Brillo,4.45,2.56
+P027,Bleach 2L,Household,Brillo,7.35,4.66
+P028,Paper Towels x3,Household,Suave,5.77,3.68
+P029,Toilet Paper x12,Household,Suave,1.74,0.96
+P030,Trash Bags x30,Household,Fuerte,6.35,3.55
+P031,Sponges x3,Household,Fuerte,3.1,1.93
+P032,Glass Cleaner 500ml,Household,Brillo,5.5,3.17
+P033,Shampoo 400ml,Personal Care,Natura Viva,5.3,2.19
+P034,Conditioner 400ml,Personal Care,Natura Viva,11.6,5.65
+P035,Bar Soap x3,Personal Care,Natura Viva,4.29,2.11
+P036,Toothpaste 90g,Personal Care,Sonrisa,9.03,4.02
+P037,Toothbrush x2,Personal Care,Sonrisa,2.51,1.22
+P038,Deodorant 150ml,Personal Care,Fresco,3.62,1.57
+P039,Sunscreen SPF50 200ml,Personal Care,Fresco,3.36,1.62
+P040,Hand Cream 100ml,Personal Care,Fresco,9.05,4.02

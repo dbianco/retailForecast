@@ -1,0 +1,13 @@
+store_id,store_name,city,region,store_format,size_sqm,open_date
+S01,Palermo,Buenos Aires,AMBA,Street,1400,2019-03-01
+S02,Unicenter,Buenos Aires,AMBA,Mall,1800,2018-06-15
+S03,La Plata Centro,La Plata,AMBA,Street,1100,2020-09-01
+S04,Nueva Cordoba,Cordoba,Centro,Street,1200,2019-11-01
+S05,Cordoba Shopping,Cordoba,Centro,Mall,1600,2021-04-10
+S06,Rosario Centro,Rosario,Centro,Street,1300,2018-02-01
+S07,Santa Fe Puerto,Santa Fe,Centro,Outlet,900,2022-08-20
+S08,Mendoza Plaza,Mendoza,Cuyo,Mall,1500,2020-01-15
+S09,Tucuman Centro,San Miguel de Tucuman,NOA,Street,1000,2021-07-01
+S10,Salta Alto,Salta,NOA,Mall,1100,2023-03-01
+S11,Neuquen Paseo,Neuquen,Patagonia,Mall,1200,2022-05-01
+S12,Mar del Plata Costa,Mar del Plata,Costa,Street,1000,2019-12-01
