@@ -22,4 +22,4 @@ No database or pipeline table changes. Entities are files and repository setting
 - Lives only in repository secrets; read as step env in `bundle-validate`. Rotation steps documented.
 
 ## Generator module state
-- Constants (`SEED`, `START`, `END`, `PROMO_END`) stay as module constants. `generate(out_dir, seed)` returns the dict of DataFrames (`stores`, `products`, `promos`, `sales`) as well as writing files, so tests can inspect them without disk.
+- Constants (`SEED`, `START`, `END`, `PROMO_END`) stay as module constants. `generate(out_dir, seed)` returns the dict of DataFrames (`stores`, `products`, `promotions`, `sales`) as well as writing files, so tests can inspect them without disk.

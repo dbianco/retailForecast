@@ -1,0 +1,37 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py39"  # the code also runs locally on Python 3.9
+# Directories whose modules are imported side by side by scripts and notebooks
+src = ["src", "odoo"]
+extend-exclude = ["data", "extract"]
+# Names Databricks injects into notebooks
+builtins = ["dbutils", "spark", "display"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+# B905: `zip(strict=)` needs Python 3.10, but the scripts also run locally on 3.9.
+ignore = ["B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Databricks notebooks: imports follow `# COMMAND ----------` cells, and `# MAGIC` markdown lines are long.
+"src/0*.py" = ["E402", "E501"]
+
+[tool.sqlfluff.core]
+dialect = "databricks"
+max_line_length = 130
+# The repo SQL was never reformatted to sqlfluff's house style, and a mass reformat would bury real
+# changes (and the SQL has not run in a workspace yet). So the layout, capitalisation and style opinions
+# below are excluded; what stays is the parse check (a syntax error or unsupported construct fails the
+# job) plus every rule not listed. AL04 is a false positive on a subquery over the same table.
+# Re-enable a rule by deleting it from this list once the SQL conforms.
+exclude_rules = [
+    "LT01", "LT02", "LT05", "LT08", "LT09",   # layout: spacing, indent, line length, CTE newline, select targets
+    "CP02", "CP03", "CP04",                    # capitalisation of identifiers, functions, literals
+    "AL01", "AL04", "AM04", "AM05",            # aliasing and ambiguity: implicit aliases, join qualifiers, SELECT *
+    "RF02", "RF04",                            # references: unqualified columns, keywords as identifiers
+    "ST05", "ST06", "ST09",                    # structure: subqueries, select order, join order
+]

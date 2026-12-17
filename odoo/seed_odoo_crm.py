@@ -122,7 +122,7 @@ def main():
     days = (LAST_OPEN - FIRST_OPEN).days
     n_opps = 700
     lead_vals, counts = [], {"won": 0, "lost": 0, "open": 0}
-    for i in range(n_opps):
+    for _ in range(n_opps):
         c = companies[int(rng.integers(len(companies)))]
         _, median_value, base_win, focus = INDUSTRIES[c["industry"]]
         region = c["store"]["region"]
@@ -130,7 +130,8 @@ def main():
         cycle = int(rng.gamma(3.0, 14.0)) + 7            # days until a decision, mean ~49
         expected_close = opened + timedelta(days=int(cycle * rng.uniform(0.7, 1.1)))
         value = round(float(median_value * rng.lognormal(0, 0.45)), -1)
-        category = focus if rng.random() < 0.6 else str(rng.choice(["Beverages", "Snacks", "Dairy", "Household", "Personal Care"]))
+        category = focus if rng.random() < 0.6 else str(
+            rng.choice(["Beverages", "Snacks", "Dairy", "Household", "Personal Care"]))
         vals = {
             "name": f"{c['name']}: {category} monthly supply",
             "type": "opportunity",
