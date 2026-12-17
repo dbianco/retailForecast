@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, dbianco]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main, dbianco]
+
+permissions:
+  contents: read
+
+# Job names are the required status checks for branch protection (see CONTRIBUTING.md).
+# Do not rename them without updating the rule.
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-lint.txt
+      - run: pip install -r requirements-lint.txt
+      - name: Lint Python (ruff)
+        run: ruff check .
+      - name: Lint SQL (sqlfluff)
+        run: sqlfluff lint src
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - run: pip install -r requirements-test.txt
+      - name: Run tests
+        run: pytest
+
+  bundle-validate:
+    name: bundle-validate
+    runs-on: ubuntu-latest
+    # Secrets are not available to pull requests from forks, so the validation steps are skipped there.
+    env:
+      CAN_USE_SECRETS: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Skip notice
+        if: env.CAN_USE_SECRETS != 'true'
+        run: echo "skipped $NAME no secrets available on fork PRs"
+        env:
+          NAME: bundle-validate
+      - uses: databricks/setup-cli@v1.32.0
+        if: env.CAN_USE_SECRETS == 'true'
+        with:
+          version: 1.32.0
+      # Separate step so an expired token reads differently from a bundle definition error.
+      - name: Check workspace credentials
+        if: env.CAN_USE_SECRETS == 'true'
+        run: databricks current-user me
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      # Validation only: nothing is deployed or run in the workspace.
+      - name: Validate bundle
+        if: env.CAN_USE_SECRETS == 'true'
+        run: databricks bundle validate
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}

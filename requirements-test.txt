@@ -1,0 +1,5 @@
+# Test dependencies (CI job `test`)
+numpy==2.0.2
+pandas==2.3.3
+scikit-learn==1.6.1
+pytest==9.2.0

@@ -195,12 +195,17 @@ The code and data in this repository:
 | src/03\_dashboard\_queries.sql | Ten dashboard datasets, with the widget for each |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/forecast\_lib.py | Feature and model code |
+| src/generate\_data\_lib.py | Generator logic, imported by the notebook and the tests |
 | odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
 | odoo/seed\_odoo\_crm.py | Loads synthetic B2B CRM data into Odoo through the JSON-2 API |
 | odoo/odoo\_extract.py, odoo/odoo\_client.py | Incremental extract to JSON Lines and upload to the volume |
 | genie/genie\_space\_setup.md | Genie space tables, instructions and sample questions |
 | databricks.yml | Optional bundle: pipeline with both source files and a daily job |
 | data/ | Pre-generated sales CSV files and an Odoo CRM extract |
+| tests/, pyproject.toml, requirements-\*.txt | Test suite, fixtures and lint configuration |
+| .github/workflows/ci.yml | CI: lint, tests and bundle validation on every pull request |
+
+**Checks.** Every pull request runs `lint`, `test` and `bundle-validate` in GitHub Actions. To run them locally, and to set up the workspace token and branch protection, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Tested so far.** The data generator, forecast code and MLflow flow ran locally. The Odoo scripts ran against an Odoo 19.0 Community server, including an incremental extract after an opportunity was marked won. The pipeline and dashboard SQL was checked with DuckDB on the same files and parsed for Databricks syntax, but has not yet run in a Databricks workspace.
 

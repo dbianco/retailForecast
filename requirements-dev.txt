@@ -1,0 +1,4 @@
+# Everything needed for local checks: tests and lint.
+# CI installs the two groups separately so each job stays fast.
+-r requirements-test.txt
+-r requirements-lint.txt

@@ -24,12 +24,23 @@ dbutils.library.restartPython()
 from datetime import datetime, timezone
 
 import mlflow
-import pandas as pd
 from mlflow import MlflowClient
 from mlflow.models import infer_signature
 
-from forecast_lib import (DEFAULT_PARAMS, HORIZON, TARGET, accuracy_table, add_features, bias, build_panel,
-                          model_input, seasonal_naive, split_backtest, train_model, wape)
+from forecast_lib import (
+    DEFAULT_PARAMS,
+    HORIZON,
+    TARGET,
+    accuracy_table,
+    add_features,
+    bias,
+    build_panel,
+    model_input,
+    seasonal_naive,
+    split_backtest,
+    train_model,
+    wape,
+)
 
 dbutils.widgets.text("catalog", "workspace")
 dbutils.widgets.text("schema", "retail_demo")

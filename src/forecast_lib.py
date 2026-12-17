@@ -19,7 +19,7 @@ LAGS = [28, 35, 42, 49, 364]  # same weekday, 4-7 weeks back, and one year back
 HOLIDAYS = {(1, 1), (3, 24), (4, 2), (5, 1), (5, 25), (6, 20), (7, 9), (12, 8), (12, 25)}
 CATEGORICAL = ["store_id", "product_id", "category", "region", "store_format"]
 NUMERIC = (
-    [f"lag_{l}" for l in LAGS]
+    [f"lag_{lag}" for lag in LAGS]
     + ["mean_28_lag28", "mean_7_lag28", "discount_pct", "dow", "month", "day_of_year", "is_holiday", "is_xmas_peak"]
 )
 FEATURES = CATEGORICAL + NUMERIC
