@@ -39,3 +39,16 @@ Launching for a feature that already has a `specs/<nnn>-...` directory aborts wi
 - `coordinator.md` — prompt the orchestration worker follows.
 - `reviewer.md` — prompt the review worker follows.
 - `README.md` — this file.
+
+## Validation status
+
+Validated end-to-end on F1 (`docs/comparisons/` captures the comparison against
+manual spec-kit and ai-sdlc runs; see `docs/comparisons/README.md`).
+
+Not yet exercised:
+
+- Conditional `/speckit-clarify` branch (F1 did not need clarification).
+- Pause on `verdict: ISSUES` and resume after human fix (all F1 reviews
+  returned PASS).
+- A fresh feature on a virgin filesystem (F1 is already "learned" by this
+  codebase's current state).
