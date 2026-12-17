@@ -2,10 +2,10 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dbianco]
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, dbianco]
 
 permissions:
   contents: read
