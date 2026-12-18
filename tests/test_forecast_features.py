@@ -67,3 +67,12 @@ def test_features_on_fixture_panel(stores, products, sales, promotions):
     # lag_28 needs 28 days of history: the first 28 days per series have none
     first_days = feats.groupby(["store_id", "product_id"]).head(HORIZON)
     assert first_days["lag_28"].isna().all()
+
+
+def test_generator_and_forecast_share_one_holiday_list():
+    import calendar_constants
+    import forecast_lib
+    import generate_data_lib
+
+    assert forecast_lib.HOLIDAYS is calendar_constants.HOLIDAYS
+    assert generate_data_lib.HOLIDAYS is calendar_constants.HOLIDAYS

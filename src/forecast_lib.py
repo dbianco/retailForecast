@@ -14,9 +14,10 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OrdinalEncoder
 
+from calendar_constants import HOLIDAYS
+
 HORIZON = 28
 LAGS = [28, 35, 42, 49, 364]  # same weekday, 4-7 weeks back, and one year back
-HOLIDAYS = {(1, 1), (3, 24), (4, 2), (5, 1), (5, 25), (6, 20), (7, 9), (12, 8), (12, 25)}
 CATEGORICAL = ["store_id", "product_id", "category", "region", "store_format"]
 NUMERIC = (
     [f"lag_{lag}" for lag in LAGS]
