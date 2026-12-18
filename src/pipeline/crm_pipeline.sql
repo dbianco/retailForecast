@@ -1,5 +1,5 @@
 -- Odoo CRM part of the same Lakeflow pipeline (add this file next to retail_pipeline.sql).
--- Source: JSON Lines files written by odoo/odoo_extract.py into /Volumes/workspace/retail_demo/raw/odoo/<model>/
+-- Source: JSON Lines files written by odoo/odoo_extract.py into /Volumes/${catalog}/${schema}/raw/odoo/<model>/
 -- Each extract holds the records changed since the previous one, so a record can appear in several files:
 -- silver keeps the latest version of each record (highest write_date, then latest extract).
 -- Odoo stores datetimes in UTC.
@@ -10,7 +10,7 @@ CREATE OR REFRESH STREAMING TABLE bronze_odoo_crm_lead
 COMMENT 'Raw Odoo crm.lead (opportunities) record versions, as extracted through the JSON-2 API'
 AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
-  '/Volumes/workspace/retail_demo/raw/odoo/crm_lead/',
+  '/Volumes/${catalog}/${schema}/raw/odoo/crm_lead/',
   format => 'json',
   schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN'
 );
@@ -19,7 +19,7 @@ CREATE OR REFRESH STREAMING TABLE bronze_odoo_res_partner
 COMMENT 'Raw Odoo res.partner (business customers) record versions'
 AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
-  '/Volumes/workspace/retail_demo/raw/odoo/res_partner/',
+  '/Volumes/${catalog}/${schema}/raw/odoo/res_partner/',
   format => 'json',
   schemaHints => 'id BIGINT, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
 );
@@ -59,13 +59,13 @@ AS SELECT
   id AS tag_id,
   name AS tag_name,
   NULLIF(regexp_extract(name, '^(S[0-9]{2}) ', 1), '') AS store_id
-FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/crm_tag/', format => 'json')
+FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/crm_tag/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_industry
 COMMENT 'Odoo contact tags used as the customer industry (Restaurant, Hotel, Cafe...)'
 AS SELECT id AS industry_id, name AS industry
-FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/res_partner_category/', format => 'json')
+FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/res_partner_category/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer

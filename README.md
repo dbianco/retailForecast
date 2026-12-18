@@ -172,7 +172,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 **Pipeline, model, dashboard and Genie**
 
-9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source, and run it.
+9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source. Under Advanced, Configuration, add the keys `catalog` = `workspace` and `schema` = `retail_demo`: the SQL reads the volume paths from them (`/Volumes/${catalog}/${schema}/raw/`; the bundle sets them for you). Run it.
 10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
 11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
 12. Create the Genie space following `genie/genie_space_setup.md`.

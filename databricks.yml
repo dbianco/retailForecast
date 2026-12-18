@@ -9,12 +9,24 @@
 bundle:
   name: retail-demo
 
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds the schema (Free Edition creates `workspace`)
+    default: workspace
+  schema:
+    description: Schema with the volume, the pipeline tables and the forecast tables
+    default: retail_demo
+
 resources:
   pipelines:
     retail_pipeline:
       name: retail-demo-pipeline
-      catalog: workspace
-      schema: retail_demo
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      # Read by the pipeline SQL as ${catalog} and ${schema} (the volume paths of the raw files)
+      configuration:
+        catalog: ${var.catalog}
+        schema: ${var.schema}
       serverless: true
       channel: CURRENT
       libraries:
@@ -41,8 +53,8 @@ resources:
           notebook_task:
             notebook_path: ./src/04_demand_forecast.py
             base_parameters:
-              catalog: workspace
-              schema: retail_demo
+              catalog: ${var.catalog}
+              schema: ${var.schema}
 
 targets:
   dev:

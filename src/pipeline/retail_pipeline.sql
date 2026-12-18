@@ -12,7 +12,7 @@ AS SELECT
   _metadata.file_path AS source_file,
   current_timestamp() AS ingested_at
 FROM STREAM read_files(
-  '/Volumes/workspace/retail_demo/raw/sales/',
+  '/Volumes/${catalog}/${schema}/raw/sales/',
   format => 'csv',
   header => true,
   schemaHints => 'sale_date DATE, store_id STRING, product_id STRING, units_sold INT, unit_price DOUBLE, discount_pct DOUBLE, net_revenue DOUBLE'
@@ -49,7 +49,7 @@ AS SELECT
   store_format,
   CAST(size_sqm AS INT) AS size_sqm,
   CAST(open_date AS DATE) AS open_date
-FROM read_files('/Volumes/workspace/retail_demo/raw/stores/', format => 'csv', header => true);
+FROM read_files('/Volumes/${catalog}/${schema}/raw/stores/', format => 'csv', header => true);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_product
 COMMENT 'Products: category, brand, list price and unit cost (USD)'
@@ -60,7 +60,7 @@ AS SELECT
   brand,
   CAST(unit_price AS DOUBLE) AS unit_price,
   CAST(unit_cost AS DOUBLE) AS unit_cost
-FROM read_files('/Volumes/workspace/retail_demo/raw/products/', format => 'csv', header => true);
+FROM read_files('/Volumes/${catalog}/${schema}/raw/products/', format => 'csv', header => true);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_promotion
 COMMENT 'Promotions, past and planned. region NULL means chain-wide'
@@ -71,7 +71,7 @@ AS SELECT
   CAST(start_date AS DATE) AS start_date,
   CAST(end_date AS DATE) AS end_date,
   CAST(discount_pct AS DOUBLE) AS discount_pct
-FROM read_files('/Volumes/workspace/retail_demo/raw/promotions/', format => 'csv', header => true);
+FROM read_files('/Volumes/${catalog}/${schema}/raw/promotions/', format => 'csv', header => true);
 
 -- ============ GOLD: ready for BI, Genie and ML ============
 
