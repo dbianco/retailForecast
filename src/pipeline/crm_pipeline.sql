@@ -90,7 +90,9 @@ LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1)
 CREATE OR REFRESH MATERIALIZED VIEW gold_crm_opportunities
 COMMENT 'B2B opportunities from Odoo CRM with customer industry and the store and region that serve them. Amounts are expected monthly contract values in USD'
 AS WITH opportunity_store AS (
-  SELECT x.opportunity_id, MIN(t.store_id) AS store_id
+  -- An opportunity should carry one store tag. With several, MIN picks the first alphabetically (deterministic
+  -- but arbitrary), so store_tag_count lets consumers see and exclude those rows instead of trusting the pick.
+  SELECT x.opportunity_id, MIN(t.store_id) AS store_id, COUNT(DISTINCT t.store_id) AS store_tag_count
   FROM (SELECT opportunity_id, explode(tag_ids) AS tag_id FROM silver_crm_opportunities) x
   JOIN dim_crm_tag t ON t.tag_id = x.tag_id
   WHERE t.store_id IS NOT NULL
@@ -103,6 +105,8 @@ SELECT
   o.customer_name,
   c.industry,
   os.store_id,
+  COALESCE(os.store_tag_count, 0) AS store_tag_count,
+  COALESCE(os.store_tag_count, 0) > 1 AS has_multiple_store_tags,   -- store_id is then an arbitrary pick among them
   st.store_name,
   st.region,
   o.team_name,
