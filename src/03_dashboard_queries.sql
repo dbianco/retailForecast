@@ -75,7 +75,8 @@ ORDER BY category, discount_pct;
 -- ---------------------------------------------------------------------------
 SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'actual' AS series, SUM(units_sold) AS units
 FROM workspace.retail_demo.gold_daily_sales
-WHERE sale_date > (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales) - INTERVAL 12 WEEKS
+-- 12 whole weeks (Monday start, like DATE_TRUNC('WEEK')) ending with the week of the last sale, so the first week is not partial
+WHERE sale_date >= DATE_TRUNC('WEEK', (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales)) - INTERVAL 11 WEEKS
 GROUP BY ALL
 UNION ALL
 SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'forecast' AS series, SUM(forecast_units) AS units
