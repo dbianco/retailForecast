@@ -41,7 +41,7 @@ jobs:
           cache-dependency-path: requirements-test.txt
       - run: pip install -r requirements-test.txt
       - name: Run tests
-        run: pytest
+        run: pytest --cov --cov-fail-under=80
 
   odoo:
     name: odoo
@@ -60,7 +60,7 @@ jobs:
           python odoo/odoo_extract.py --help
           python odoo/seed_odoo_crm.py --help
       - name: Odoo tests
-        run: pytest tests/test_odoo_extract.py tests/test_odoo_client.py
+        run: pytest tests/odoo
 
   bundle-validate:
     name: bundle-validate

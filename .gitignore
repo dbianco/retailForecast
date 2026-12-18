@@ -40,3 +40,6 @@ mlruns/
 
 # Claude Code per-workspace settings (may contain secrets)
 .claude/
+
+# Coverage data
+.coverage

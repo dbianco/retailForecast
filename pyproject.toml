@@ -2,6 +2,10 @@
 testpaths = ["tests"]
 pythonpath = ["src", "odoo"]
 
+[tool.coverage.run]
+source = ["odoo"]
+omit = ["odoo/seed_odoo_crm.py"]
+
 [tool.ruff]
 line-length = 130
 target-version = "py39"  # the code also runs locally on Python 3.9
