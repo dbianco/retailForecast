@@ -117,15 +117,27 @@ def seasonal_naive(df: pd.DataFrame) -> pd.Series:
 
 
 def wape(actual, forecast) -> float:
-    """Weighted absolute percentage error: sum |error| / sum actual."""
+    """Weighted absolute percentage error: sum |error| / sum actual. NaN when total actual is zero
+    (the ratio is undefined; NaN is explicit, a number such as 0 would look like a perfect forecast)."""
     actual, forecast = np.asarray(actual, float), np.asarray(forecast, float)
-    return float(np.abs(actual - forecast).sum() / actual.sum())
+    total = actual.sum()
+    if total == 0:
+        return float("nan")
+    return float(np.abs(actual - forecast).sum() / total)
 
 
 def bias(actual, forecast) -> float:
-    """Positive = over-forecast."""
+    """Positive = over-forecast. NaN when total actual is zero."""
     actual, forecast = np.asarray(actual, float), np.asarray(forecast, float)
-    return float((forecast - actual).sum() / actual.sum())
+    total = actual.sum()
+    if total == 0:
+        return float("nan")
+    return float((forecast - actual).sum() / total)
+
+
+def finite_metrics(metrics: dict) -> dict:
+    """Only the metrics that have a value: MLflow should not receive NaN."""
+    return {k: v for k, v in metrics.items() if np.isfinite(v)}
 
 
 PROMOTION_TOLERANCE = 0.02  # a candidate may be this much (relative) worse than the champion and still replace it
@@ -158,4 +170,5 @@ def accuracy_table(test: pd.DataFrame, pred_col: str = "forecast") -> pd.DataFra
             "actual_units": float(grp[TARGET].sum()), "forecast_units": float(grp[pred_col].sum()),
             "wape": wape(grp[TARGET], grp[pred_col]), "bias": bias(grp[TARGET], grp[pred_col]),
         })
-    return pd.DataFrame(rows).sort_values("wape", ascending=False).reset_index(drop=True)
+    # Series with no actual units have no defined error (NaN): sorted last here, and filtered out of the watchlist query.
+    return pd.DataFrame(rows).sort_values("wape", ascending=False, na_position="last").reset_index(drop=True)

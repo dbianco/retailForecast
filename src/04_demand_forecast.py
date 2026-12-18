@@ -35,6 +35,7 @@ from forecast_lib import (
     add_features,
     bias,
     build_panel,
+    finite_metrics,
     model_input,
     seasonal_naive,
     should_promote,
@@ -100,7 +101,7 @@ with mlflow.start_run(run_name="backtest"):
     metrics["promo_days_naive_wape"] = wape(promo[TARGET], promo["naive"])
 
     mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "cutoff": str(cutoff.date())})
-    mlflow.log_metrics(metrics)
+    mlflow.log_metrics(finite_metrics(metrics))  # undefined (NaN) metrics are skipped, not logged
     accuracy = accuracy_table(test)
     mlflow.log_table(accuracy, "accuracy_by_store_product.json")
 

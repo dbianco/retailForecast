@@ -101,6 +101,7 @@ JOIN (
   FROM workspace.retail_demo.gold_demand_forecast
   GROUP BY store_id, product_id
 ) f ON a.store_id = f.store_id AND a.product_id = f.product_id
+WHERE a.wape IS NOT NULL AND NOT isnan(a.wape)  -- pairs with no actual units have no defined error
 ORDER BY a.wape DESC
 LIMIT 20;
 
