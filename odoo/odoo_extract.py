@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -63,20 +64,65 @@ def normalize(record: dict, types: dict[str, str]) -> dict:
     return out
 
 
-def extract_model(odoo: OdooClient, model: str, since: str | None):
+def _after_cursor(write_date: str, record_id: int) -> list:
+    """Domain for rows strictly after (write_date, id) in the order "write_date asc, id asc"."""
+    return ["|", ["write_date", ">", write_date], "&", ["write_date", "=", write_date], ["id", ">", record_id]]
+
+
+def read_state(entry) -> tuple[str | None, set[int]]:
+    """Watermark entry -> (write_date, ids already extracted at exactly that write_date).
+    Older state files stored just the write_date string."""
+    if not entry:
+        return None, set()
+    if isinstance(entry, str):
+        return entry, set()
+    return entry.get("write_date"), set(entry.get("ids", []))
+
+
+def extract_model(odoo: OdooClient, model: str, since: str | None, seen_ids: Iterable[int] = (), page: int = PAGE):
+    """Yield normalized records changed since the watermark, in (write_date, id) order.
+
+    Paging is keyset-based: each page asks for rows after the last (write_date, id) already read.
+    Offset paging would skip rows when records are written between two pages (they move up in the
+    write_date order and shift everything after them), and the watermark would then hide them forever.
+    Records already extracted at exactly the watermark (seen_ids) are not yielded again.
+    """
     domain, fields = MODELS[model]
     types = {f: meta["type"] for f, meta in odoo.fields_get(model).items()}
-    if since:
-        # >= so records written in the same second as the last run are not missed; the pipeline dedupes
-        domain = domain + [["write_date", ">=", since]]
-    offset = 0
+    seen = set(seen_ids)
+    # >= so records written in the same second as the last run are not missed; seen_ids filters the repeats
+    page_domain = domain + [["write_date", ">=", since]] if since else domain
     while True:
-        batch = odoo.search_read(model, domain, fields, order="write_date asc, id asc", limit=PAGE, offset=offset)
+        batch = odoo.search_read(model, page_domain, fields, order="write_date asc, id asc", limit=page)
         for r in batch:
+            if since and r.get("write_date") == since and r["id"] in seen:
+                continue
             yield normalize(r, types)
-        if len(batch) < PAGE:
+        if len(batch) < page:
             break
-        offset += PAGE
+        last = batch[-1]
+        page_domain = domain + _after_cursor(last["write_date"], last["id"])
+
+
+class Watermark:
+    """Tracks the highest write_date seen in a run and every id written at exactly that instant."""
+
+    def __init__(self, since: str | None = None, seen_ids: Iterable[int] = ()):
+        self.top = since
+        self.ids = set(seen_ids)
+
+    def update(self, record: dict) -> None:
+        wd = record.get("write_date")
+        if not wd:
+            return
+        if self.top is None or wd > self.top:
+            self.top, self.ids = wd, {record["id"]}
+        elif wd == self.top:
+            self.ids.add(record["id"])
+
+    def entry(self) -> dict | None:
+        """State entry to store, or None if no record has been seen (the state must not move)."""
+        return None if self.top is None else {"write_date": self.top, "ids": sorted(self.ids)}
 
 
 def main():
@@ -94,21 +140,30 @@ def main():
     stamp = run_ts.strftime("%Y%m%dT%H%M%SZ")
     written = []
 
+    new_state = dict(state)
     for model in MODELS:
-        rows = list(extract_model(odoo, model, state.get(model)))
-        if not rows:
-            print(f"{model:22s} no changes")
-            continue
+        since, seen_ids = read_state(state.get(model))
         folder = model.replace(".", "_")
         path = Path(args.out) / "odoo" / folder / f"{folder}_{stamp}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w") as fh:
-            for r in rows:
+        mark = Watermark(since, seen_ids)
+        count = 0
+        # Stream to disk page by page: memory stays flat however many records changed
+        part = path.with_name(path.name + ".part")  # renamed only when complete: no half-written file under the final name
+        with part.open("w") as fh:
+            for r in extract_model(odoo, model, since, seen_ids):
+                mark.update(r)
                 r["_extracted_at"] = run_ts.isoformat()
                 fh.write(json.dumps(r, ensure_ascii=False) + "\n")
-        state[model] = max(r["write_date"] for r in rows if r.get("write_date"))
+                count += 1
+        if not count:
+            part.unlink()
+            print(f"{model:22s} no changes")
+            continue
+        part.replace(path)
+        new_state[model] = mark.entry()
         written.append((path, f"odoo/{folder}/{path.name}"))
-        print(f"{model:22s} {len(rows):5d} records -> {path}")
+        print(f"{model:22s} {count:5d} records -> {path}")
 
     if args.volume and written:
         from databricks.sdk import WorkspaceClient  # pip install databricks-sdk; auth via `databricks auth login`
@@ -119,7 +174,7 @@ def main():
                 w.files.upload(f"{args.volume.rstrip('/')}/{rel}", fh, overwrite=True)
         print(f"Uploaded {len(written)} files to {args.volume}/odoo/")
 
-    state_path.write_text(json.dumps(state, indent=2))
+    state_path.write_text(json.dumps(new_state, indent=2))
 
 
 if __name__ == "__main__":
