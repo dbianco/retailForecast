@@ -82,6 +82,9 @@ To see incremental loading, the generator can hold back the last month. A second
 - **Incremental:** each run asks only for records changed since the previous run, using a `write_date` watermark. Archived records are included, so lost deals arrive too.
 - **Flattened:** each link to another record becomes an id column plus a name column, and Odoo's `false` for empty fields becomes null.
 - **Output:** one JSON Lines file per model and run, uploaded to `/Volumes/workspace/retail_demo/raw/odoo/` with the Databricks SDK.
+- **No lost changes:** a model's watermark moves only after its file was uploaded, and the state file is replaced atomically. Without `--volume` nothing moves. A failure on one model does not stop the others.
+- **Retries:** timeouts, connection errors, HTTP 429 and 5xx are retried with exponential backoff (5 attempts, up to 30 s; override with `--max-attempts` and `--max-wait`). Rejected credentials fail at once.
+- **Logs and exit codes:** one JSON line per event on stderr, with the API key redacted. Exit code 0 means every model finished, 1 that a model failed, 2 that credentials are missing or rejected.
 
 The extract runs where it can reach Odoo, such as a laptop or a server on the same network. Free Edition cannot open connections to a private Odoo server, so the files are pushed to it, not pulled.
 
