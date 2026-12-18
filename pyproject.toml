@@ -1,6 +1,10 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "odoo"]
+
+[tool.coverage.run]
+source = ["odoo"]
+omit = ["odoo/seed_odoo_crm.py"]
 
 [tool.ruff]
 line-length = 130
