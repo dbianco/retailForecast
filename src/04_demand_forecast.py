@@ -7,7 +7,7 @@
 # MAGIC 1. Reads the clean tables the pipeline produced (`silver_sales`, `dim_store`, `dim_product`, `dim_promotion`).
 # MAGIC 2. **Backtest**: trains on all history except the last 28 days, forecasts those days and compares with a seasonal-naive baseline. Metrics go to MLflow and the per store/product error to the `forecast_accuracy` table.
 # MAGIC 3. **Final model**: retrains on all history and registers it in Unity Catalog as `demand_forecast`. The new version gets the alias `champion` only if its backtest WAPE is not worse than the current champion's (within a small tolerance), and only after the tables below are written.
-# MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast` with the champion model, ready for the dashboard and Genie.
+# MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast` (latest run only) with the champion model, ready for the dashboard and Genie, and appends the same rows with their `run_id` and `created_at` to `gold_demand_forecast_history`.
 # MAGIC
 # MAGIC Feature and model code lives in `forecast_lib.py` next to this notebook.
 
@@ -161,10 +161,16 @@ forecast = future[["sale_date", "store_id", "product_id", "category", "region", 
 forecast["sale_date"] = forecast["sale_date"].dt.date
 forecast["model_version"] = int(scoring_version)
 forecast["created_at"] = datetime.now(timezone.utc)
+forecast["run_id"] = run.info.run_id  # MLflow run of the final training: ties every forecast row to its run
 
+# Latest forecast only: this is the table the dashboard and Genie read.
 (spark.createDataFrame(forecast)
     .write.mode("overwrite").option("overwriteSchema", "true")
     .saveAsTable(fq("gold_demand_forecast")))
+# Every run is kept here (append), so past forecasts can be compared with actuals later.
+(spark.createDataFrame(forecast)
+    .write.mode("append").option("mergeSchema", "true")
+    .saveAsTable(fq("gold_demand_forecast_history")))
 
 spark.sql(f"COMMENT ON TABLE {fq('gold_demand_forecast')} IS "
           f"'Daily unit forecast per store and product for the next {HORIZON} days, from model {MODEL_NAME} version {scoring_version}'")
