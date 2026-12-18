@@ -8,7 +8,7 @@ from conftest import FAKE_API_KEY, FakeOdoo, FakeResponse, FakeUploader
 
 from jsonlog import setup_logging
 from odoo_client import OdooAuthError, OdooRetriesExhausted
-from odoo_extract import run
+from odoo_extract import MODELS, run
 
 VOLUME = "/Volumes/c/s/raw"
 
@@ -50,15 +50,15 @@ def test_every_line_is_json_with_common_fields(env, stream):
 def test_run_started_and_finished_fields(env, stream):
     assert go(env) == 0
     (start,) = of(stream, "run_started")
-    assert (start["full"], start["delivery"], start["models"]) == (False, True, 8)
+    assert (start["full"], start["delivery"], start["models"]) == (False, True, len(MODELS))
     (end,) = of(stream, "run_finished")
-    assert (end["models_ok"], end["models_failed"], end["exit_code"]) == (8, 0, 0) and "duration_s" in end
+    assert (end["models_ok"], end["models_failed"], end["exit_code"]) == (len(MODELS), 0, 0) and "duration_s" in end
 
 
 def test_model_done_for_every_model_including_zero_records(env, stream):
     go(env)
     done = {e["model"]: e for e in of(stream, "model_done")}
-    assert len(done) == 8
+    assert len(done) == len(MODELS)
     lead, tag = done["crm.lead"], done["crm.tag"]
     assert set(lead) == {"ts", "level", "event", "model", "records_read", "file", "delivery", "marker", "duration_s"}
     assert (lead["records_read"], lead["delivery"], lead["marker"]) == (1, "delivered", "2026-01-01 00:00:00")

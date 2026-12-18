@@ -16,7 +16,7 @@ def rec(i, wd):
 @pytest.fixture
 def setup(make_client, tmp_path):
     odoo = FakeOdoo(data={"crm.lead": [rec(1, "2026-01-01 00:00:00")], "res.partner": [rec(2, "2026-01-02 00:00:00")],
-                          "crm.stage": [rec(3, "2026-01-03 00:00:00")]})
+                          "crm.tag": [rec(3, "2026-01-03 00:00:00")]})
     client, session = make_client(responder=odoo)
     state = tmp_path / "state.json"
     return odoo, client, state, tmp_path
@@ -39,7 +39,7 @@ def test_transient_failure_on_one_model_lets_others_run(setup):
     odoo.failures["res.partner"] = [FakeResponse(503)] * 5
     assert go(setup) == 1
     saved = json.loads(state.read_text())
-    assert "res.partner" not in saved and saved["crm.lead"] and saved["crm.stage"]
+    assert "res.partner" not in saved and saved["crm.lead"] and saved["crm.tag"]
 
 
 def test_request_error_fails_only_that_model(setup):
@@ -53,7 +53,7 @@ def test_uploader_exception_fails_only_that_model(setup):
     _, _, state, _ = setup
     assert go(setup, FakeUploader(fail_on=["res_partner"])) == 1
     saved = json.loads(state.read_text())
-    assert set(saved) == {"crm.lead", "crm.stage"}
+    assert set(saved) == {"crm.lead", "crm.tag"}
 
 
 def test_missing_api_key_exits_2_with_one_line_message(monkeypatch, capsys):

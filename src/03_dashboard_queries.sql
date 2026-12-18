@@ -50,7 +50,8 @@ SELECT
   MEASURE(margin_pct) AS margin_pct,
   MEASURE(promo_revenue_share) AS promo_revenue_share
 FROM workspace.retail_demo.sales_metrics
-WHERE sale_date >= DATE '2026-01-01'
+-- Year to date, derived from the data instead of a hard-coded date
+WHERE sale_date >= (SELECT DATE_TRUNC('YEAR', MAX(sale_date)) FROM workspace.retail_demo.gold_daily_sales)
 GROUP BY region, store_name, store_format
 ORDER BY revenue DESC;
 
@@ -74,7 +75,8 @@ ORDER BY category, discount_pct;
 -- ---------------------------------------------------------------------------
 SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'actual' AS series, SUM(units_sold) AS units
 FROM workspace.retail_demo.gold_daily_sales
-WHERE sale_date > (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales) - INTERVAL 12 WEEKS
+-- 12 whole weeks (Monday start, like DATE_TRUNC('WEEK')) ending with the week of the last sale, so the first week is not partial
+WHERE sale_date >= DATE_TRUNC('WEEK', (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales)) - INTERVAL 11 WEEKS
 GROUP BY ALL
 UNION ALL
 SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'forecast' AS series, SUM(forecast_units) AS units
@@ -101,6 +103,7 @@ JOIN (
   FROM workspace.retail_demo.gold_demand_forecast
   GROUP BY store_id, product_id
 ) f ON a.store_id = f.store_id AND a.product_id = f.product_id
+WHERE a.wape IS NOT NULL AND NOT isnan(a.wape)  -- pairs with no actual units have no defined error
 ORDER BY a.wape DESC
 LIMIT 20;
 

@@ -56,6 +56,29 @@ class FakeUploader:
         self.calls.append((str(local_path), remote_path))
 
 
+def _matches(record, domain):
+    """Evaluate the Odoo domain subset the extractor sends: leaves on write_date and id, | and &, implicit AND.
+    Leaves on other fields (such as active) are ignored: the fake data has no such columns."""
+    ops = {"=": lambda a, b: a == b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
+
+    def parse(i):
+        tok = domain[i]
+        if tok in ("|", "&"):
+            left, i = parse(i + 1)
+            right, i = parse(i)
+            return (lambda r: left(r) or right(r)) if tok == "|" else (lambda r: left(r) and right(r)), i
+        field, op, value = tok
+        if field not in ("write_date", "id"):
+            return (lambda r: True), i + 1
+        return (lambda r: ops[op](r[field], value)), i + 1
+
+    i, checks = 0, []
+    while i < len(domain):
+        check, i = parse(i)
+        checks.append(check)
+    return all(c(record) for c in checks)
+
+
 class FakeOdoo:
     """Routes JSON-2 calls to in-memory records. ``failures[model]`` holds responses/exceptions to serve first."""
 
@@ -73,8 +96,7 @@ class FakeOdoo:
         if method == "fields_get":
             return FakeResponse(200, {f: {"type": t} for f, t in self.types.get(model, {}).items()})
         domain = body.get("domain", [])
-        since = next((c[2] for c in domain if c[0] == "write_date"), None)
-        rows = [r for r in self.data.get(model, []) if since is None or r["write_date"] >= since]
+        rows = [r for r in self.data.get(model, []) if _matches(r, domain)]
         rows.sort(key=lambda r: (r["write_date"], r["id"]))
         offset, limit = body.get("offset", 0), body.get("limit", len(rows))
         return FakeResponse(200, rows[offset:offset + limit])

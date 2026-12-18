@@ -39,7 +39,9 @@ from odoo_client import OdooAuthError, OdooClient, OdooError, OdooRetriesExhaust
 
 logger = logging.getLogger("odoo.extract")
 
-# model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments.
+# model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments, and no personal
+# data nobody reads (no res.users logins, no partner emails). Every model here has a bronze or dim table in
+# src/pipeline/crm_pipeline.sql; stage, team, lost reason and salesperson names travel as <field>_name columns of crm.lead.
 MODELS = {
     "crm.lead": ([["active", "in", [True, False]]], [
         "name", "type", "partner_id", "team_id", "user_id", "stage_id", "tag_ids", "expected_revenue",
@@ -47,14 +49,10 @@ MODELS = {
         "city", "create_date", "write_date",
     ]),
     "res.partner": ([["is_company", "=", True], ["active", "in", [True, False]]], [
-        "name", "city", "country_id", "category_id", "email", "active", "create_date", "write_date",
+        "name", "city", "country_id", "category_id", "active", "create_date", "write_date",
     ]),
-    "crm.stage": ([], ["name", "sequence", "is_won", "write_date"]),
-    "crm.team": ([["active", "in", [True, False]]], ["name", "user_id", "active", "write_date"]),
     "crm.tag": ([], ["name", "write_date"]),
-    "crm.lost.reason": ([["active", "in", [True, False]]], ["name", "active", "write_date"]),
     "res.partner.category": ([], ["name", "write_date"]),
-    "res.users": ([["share", "=", False]], ["name", "login", "write_date"]),
 }
 PAGE = 500
 
@@ -75,20 +73,30 @@ def normalize(record: dict, types: dict[str, str]) -> dict:
     return out
 
 
+def _after_cursor(write_date: str, record_id: int) -> list:
+    """Domain terms for rows strictly after (write_date, id) in the order "write_date asc, id asc"."""
+    return ["|", ["write_date", ">", write_date], "&", ["write_date", "=", write_date], ["id", ">", record_id]]
+
+
 def extract_model(odoo: OdooClient, model: str, since: Optional[str]):
+    """Yield normalized records changed since the watermark, in (write_date, id) order.
+
+    Paging is keyset-based: each page asks for rows after the last (write_date, id) already read. Offset paging
+    would skip rows when records are written between two pages (they move later in the write_date order and shift
+    everything after them), and the watermark would then hide the skipped rows forever.
+    """
     domain, fields = MODELS[model]
     types = {f: meta["type"] for f, meta in odoo.fields_get(model).items()}
-    if since:
-        # >= so records written in the same second as the last run are not missed; the pipeline dedupes
-        domain = domain + [["write_date", ">=", since]]
-    offset = 0
+    # >= so records written in the same second as the last run are not missed; the pipeline dedupes
+    page_domain = domain + [["write_date", ">=", since]] if since else domain
     while True:
-        batch = odoo.search_read(model, domain, fields, order="write_date asc, id asc", limit=PAGE, offset=offset)
+        batch = odoo.search_read(model, page_domain, fields, order="write_date asc, id asc", limit=PAGE)
         for r in batch:
             yield normalize(r, types)
         if len(batch) < PAGE:
             break
-        offset += PAGE
+        last = batch[-1]
+        page_domain = domain + _after_cursor(last["write_date"], last["id"])
 
 
 def load_state(path: Path):
@@ -97,7 +105,7 @@ def load_state(path: Path):
     if not path.exists():
         return {}, "missing"
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}, "corrupt"
     if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
@@ -109,7 +117,7 @@ def save_state(path: Path, state: dict) -> None:
     """Atomic write: temp file in the same folder, fsync, then os.replace."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w") as fh:
+    with tmp.open("w", encoding="utf-8") as fh:
         fh.write(json.dumps(state, indent=2))
         fh.flush()
         os.fsync(fh.fileno())
@@ -205,7 +213,7 @@ def run(client, out, volume, state_path, full=False, uploader=None, now=None) ->
         folder = model.replace(".", "_")
         path = Path(out) / "odoo" / folder / f"{folder}_{stamp}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w") as fh:
+        with path.open("w", encoding="utf-8") as fh:
             for r in rows:
                 r["_extracted_at"] = run_ts.isoformat()
                 fh.write(json.dumps(r, ensure_ascii=False) + "\n")

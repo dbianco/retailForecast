@@ -1,7 +1,9 @@
+import math
+
 import pandas as pd
 import pytest
 
-from forecast_lib import TARGET, accuracy_table, bias, wape
+from forecast_lib import TARGET, accuracy_table, bias, finite_metrics, should_promote, wape
 
 
 def test_wape_is_total_absolute_error_over_total_actual():
@@ -45,3 +47,44 @@ def test_accuracy_table_lists_worst_series_first():
     assert list(table["store_id"]) == ["S02", "S01"]
     assert table.loc[0, "wape"] == pytest.approx(0.5)
     assert table.loc[0, "bias"] == pytest.approx(0.0)
+
+
+def test_should_promote_without_a_champion_or_a_known_champion_wape():
+    assert should_promote(0.30, None)
+    assert should_promote(0.30, float("nan"))
+
+
+def test_should_promote_respects_the_tolerance():
+    assert should_promote(0.29, 0.30)
+    assert should_promote(0.305, 0.30)       # 1.7 % worse: inside the 2 % tolerance
+    assert not should_promote(0.32, 0.30)    # 6.7 % worse
+    assert should_promote(0.32, 0.30, tolerance=0.10)
+
+
+def test_should_promote_never_promotes_an_unusable_candidate():
+    assert not should_promote(float("nan"), 0.30)
+    assert not should_promote(float("nan"), None)
+    assert not should_promote(None, 0.30)
+
+
+def test_wape_and_bias_are_nan_when_there_were_no_actual_units():
+    assert math.isnan(wape([0, 0], [3, 4]))
+    assert math.isnan(bias([0, 0], [3, 4]))
+    assert math.isnan(wape([], []))
+
+
+def test_accuracy_table_keeps_zero_actual_series_last_with_nan():
+    test = pd.DataFrame({
+        "store_id": ["S01", "S01", "S02", "S02"],
+        "product_id": ["P001"] * 4,
+        "category": ["Beverages"] * 4,
+        TARGET: [0.0, 0.0, 10.0, 10.0],
+        "forecast": [4.0, 4.0, 5.0, 15.0],
+    })
+    table = accuracy_table(test)
+    assert list(table["store_id"]) == ["S02", "S01"]
+    assert math.isnan(table.loc[1, "wape"])
+
+
+def test_finite_metrics_drops_nan():
+    assert finite_metrics({"a": 0.2, "b": float("nan"), "c": 0.0}) == {"a": 0.2, "c": 0.0}

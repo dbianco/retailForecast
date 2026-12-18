@@ -12,6 +12,8 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
+from calendar_constants import HOLIDAYS
+
 SEED = 42
 START = date(2025, 1, 1)
 END = date(2026, 11, 30)          # last day with sales
@@ -67,8 +69,7 @@ PRODUCT_NAMES = {
                       ("Sunscreen SPF50 200ml", "Fresco"), ("Hand Cream 100ml", "Fresco")],
 }
 
-# Fixed-date holidays (stores trade less) and the pre-Christmas peak
-HOLIDAYS = {(1, 1), (3, 24), (4, 2), (5, 1), (5, 25), (6, 20), (7, 9), (12, 8), (12, 25)}
+# Holidays (stores trade less) come from calendar_constants; weekday multipliers below
 WEEKDAY_FACTOR = [0.85, 0.88, 0.92, 0.98, 1.15, 1.30, 1.00]  # Mon..Sun
 
 

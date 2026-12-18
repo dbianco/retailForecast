@@ -55,9 +55,8 @@ The generator builds in realistic patterns so the dashboard and the model have s
 | Odoo model | Records | Fields extracted |
 | --- | --- | --- |
 | crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, write\_date |
-| res.partner (companies) | 151 | name, city, country, industry tag, email, write\_date |
+| res.partner (companies) | 151 | name, city, country, industry tag, write\_date |
 | crm.tag, res.partner.category | 12, 7 | store tags, industry tags |
-| crm.stage, crm.team, crm.lost.reason, res.users | 4, 9, 5, 7 | lookup names |
 
 Win rates differ by design so the analysis has something to find. Cafes win 69% of the time and schools 28%. By region, Patagonia wins 59% and Costa 35%. Price and competitors explain two thirds of lost deals.
 
@@ -169,14 +168,14 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 **Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`)
 
-5. Run `docker compose up -d` in `odoo/`, open http://localhost:8069, create the database `retail_crm` and install the CRM app.
+5. In `odoo/`, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` and `ODOO_ADMIN_PASSWORD`, run `docker compose up -d`, then create the database and install the CRM app with `docker compose run --rm odoo odoo -d retail_crm -i crm --stop-after-init` (the database manager page is disabled and the port is bound to localhost). Open http://localhost:8069.
 6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
 7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities.
 8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel.
 
 **Pipeline, model, dashboard and Genie**
 
-9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source, and run it.
+9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source. Under Advanced, Configuration, add the keys `catalog` = `workspace` and `schema` = `retail_demo`: the SQL reads the volume paths from them (`/Volumes/${catalog}/${schema}/raw/`; the bundle sets them for you). Run it.
 10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
 11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
 12. Create the Genie space following `genie/genie_space_setup.md`.

@@ -112,12 +112,12 @@ def test_missing_empty_or_corrupt_state_is_a_first_run(world, content):
 
 
 def test_full_ignores_entries_for_reading_but_keeps_them_in_saved_state(world):
-    world["state"].write_text(json.dumps({"crm.lead": "2026-01-02 09:00:00", "crm.stage": "2025-05-05 05:05:05"}))
+    world["state"].write_text(json.dumps({"crm.lead": "2026-01-02 09:00:00", "crm.tag": "2025-05-05 05:05:05"}))
     world["odoo"].data["crm.tag"] = []
     assert go(world, FakeUploader(fail_on=["crm_lead"]), full=True) == 1
     req = next(r for r in world["session"].requests if r["url"].endswith("crm.lead/search_read"))
     assert not any(c[0] == "write_date" for c in req["json"]["domain"])
-    assert read_state(world) == {"crm.lead": "2026-01-02 09:00:00", "crm.stage": "2025-05-05 05:05:05"}
+    assert read_state(world) == {"crm.lead": "2026-01-02 09:00:00", "crm.tag": "2025-05-05 05:05:05"}
 
 
 def test_save_state_writes_temp_then_replaces(tmp_path, monkeypatch):

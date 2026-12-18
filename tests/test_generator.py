@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 import generate_data_lib as gen
@@ -77,4 +78,5 @@ def test_default_seed_reproduces_the_committed_sample_data(tmp_path):
     gen.generate(str(tmp_path))
     repo_data = Path(__file__).resolve().parents[1] / "data"
     for rel in ["stores/stores.csv", "products/products.csv", "promotions/promotions.csv", "sales/sales_2025_01.csv"]:
-        assert (tmp_path / rel).read_bytes() == (repo_data / rel).read_bytes(), rel
+        # Compare parsed frames, not bytes: line endings or float formatting of another platform are not a regression
+        pd.testing.assert_frame_equal(pd.read_csv(tmp_path / rel), pd.read_csv(repo_data / rel), obj=rel)

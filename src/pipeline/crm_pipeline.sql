@@ -1,5 +1,5 @@
 -- Odoo CRM part of the same Lakeflow pipeline (add this file next to retail_pipeline.sql).
--- Source: JSON Lines files written by odoo/odoo_extract.py into /Volumes/workspace/retail_demo/raw/odoo/<model>/
+-- Source: JSON Lines files written by odoo/odoo_extract.py into /Volumes/${catalog}/${schema}/raw/odoo/<model>/
 -- Each extract holds the records changed since the previous one, so a record can appear in several files:
 -- silver keeps the latest version of each record (highest write_date, then latest extract).
 -- Odoo stores datetimes in UTC.
@@ -10,7 +10,7 @@ CREATE OR REFRESH STREAMING TABLE bronze_odoo_crm_lead
 COMMENT 'Raw Odoo crm.lead (opportunities) record versions, as extracted through the JSON-2 API'
 AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
-  '/Volumes/workspace/retail_demo/raw/odoo/crm_lead/',
+  '/Volumes/${catalog}/${schema}/raw/odoo/crm_lead/',
   format => 'json',
   schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN'
 );
@@ -19,7 +19,7 @@ CREATE OR REFRESH STREAMING TABLE bronze_odoo_res_partner
 COMMENT 'Raw Odoo res.partner (business customers) record versions'
 AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
-  '/Volumes/workspace/retail_demo/raw/odoo/res_partner/',
+  '/Volumes/${catalog}/${schema}/raw/odoo/res_partner/',
   format => 'json',
   schemaHints => 'id BIGINT, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
 );
@@ -59,13 +59,13 @@ AS SELECT
   id AS tag_id,
   name AS tag_name,
   NULLIF(regexp_extract(name, '^(S[0-9]{2}) ', 1), '') AS store_id
-FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/crm_tag/', format => 'json')
+FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/crm_tag/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_industry
 COMMENT 'Odoo contact tags used as the customer industry (Restaurant, Hotel, Cafe...)'
 AS SELECT id AS industry_id, name AS industry
-FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/res_partner_category/', format => 'json')
+FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/res_partner_category/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer
@@ -90,7 +90,9 @@ LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1)
 CREATE OR REFRESH MATERIALIZED VIEW gold_crm_opportunities
 COMMENT 'B2B opportunities from Odoo CRM with customer industry and the store and region that serve them. Amounts are expected monthly contract values in USD'
 AS WITH opportunity_store AS (
-  SELECT x.opportunity_id, MIN(t.store_id) AS store_id
+  -- An opportunity should carry one store tag. With several, MIN picks the first alphabetically (deterministic
+  -- but arbitrary), so store_tag_count lets consumers see and exclude those rows instead of trusting the pick.
+  SELECT x.opportunity_id, MIN(t.store_id) AS store_id, COUNT(DISTINCT t.store_id) AS store_tag_count
   FROM (SELECT opportunity_id, explode(tag_ids) AS tag_id FROM silver_crm_opportunities) x
   JOIN dim_crm_tag t ON t.tag_id = x.tag_id
   WHERE t.store_id IS NOT NULL
@@ -103,6 +105,8 @@ SELECT
   o.customer_name,
   c.industry,
   os.store_id,
+  COALESCE(os.store_tag_count, 0) AS store_tag_count,
+  COALESCE(os.store_tag_count, 0) > 1 AS has_multiple_store_tags,   -- store_id is then an arbitrary pick among them
   st.store_name,
   st.region,
   o.team_name,

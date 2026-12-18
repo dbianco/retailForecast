@@ -12,7 +12,7 @@ AS SELECT
   _metadata.file_path AS source_file,
   current_timestamp() AS ingested_at
 FROM STREAM read_files(
-  '/Volumes/workspace/retail_demo/raw/sales/',
+  '/Volumes/${catalog}/${schema}/raw/sales/',
   format => 'csv',
   header => true,
   schemaHints => 'sale_date DATE, store_id STRING, product_id STRING, units_sold INT, unit_price DOUBLE, discount_pct DOUBLE, net_revenue DOUBLE'
@@ -49,7 +49,7 @@ AS SELECT
   store_format,
   CAST(size_sqm AS INT) AS size_sqm,
   CAST(open_date AS DATE) AS open_date
-FROM read_files('/Volumes/workspace/retail_demo/raw/stores/', format => 'csv', header => true);
+FROM read_files('/Volumes/${catalog}/${schema}/raw/stores/', format => 'csv', header => true);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_product
 COMMENT 'Products: category, brand, list price and unit cost (USD)'
@@ -60,7 +60,7 @@ AS SELECT
   brand,
   CAST(unit_price AS DOUBLE) AS unit_price,
   CAST(unit_cost AS DOUBLE) AS unit_cost
-FROM read_files('/Volumes/workspace/retail_demo/raw/products/', format => 'csv', header => true);
+FROM read_files('/Volumes/${catalog}/${schema}/raw/products/', format => 'csv', header => true);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_promotion
 COMMENT 'Promotions, past and planned. region NULL means chain-wide'
@@ -71,11 +71,16 @@ AS SELECT
   CAST(start_date AS DATE) AS start_date,
   CAST(end_date AS DATE) AS end_date,
   CAST(discount_pct AS DOUBLE) AS discount_pct
-FROM read_files('/Volumes/workspace/retail_demo/raw/promotions/', format => 'csv', header => true);
+FROM read_files('/Volumes/${catalog}/${schema}/raw/promotions/', format => 'csv', header => true);
 
 -- ============ GOLD: ready for BI, Genie and ML ============
 
-CREATE OR REFRESH MATERIALIZED VIEW gold_daily_sales
+CREATE OR REFRESH MATERIALIZED VIEW gold_daily_sales (
+  -- Warn only (rows are kept): a sale whose store or product is missing from the dimensions is visible in the
+  -- pipeline's data quality metrics instead of silently disappearing from every dashboard.
+  CONSTRAINT store_in_dim_store EXPECT (store_name IS NOT NULL),
+  CONSTRAINT product_in_dim_product EXPECT (product_name IS NOT NULL)
+)
 COMMENT 'One row per day, store and product with revenue, cost and gross margin in USD. Main table for dashboards and Genie'
 AS SELECT
   s.sale_date,
@@ -95,8 +100,8 @@ AS SELECT
   ROUND(s.units_sold * p.unit_cost, 2) AS cost,
   ROUND(s.net_revenue - s.units_sold * p.unit_cost, 2) AS gross_margin
 FROM silver_sales s
-JOIN dim_store st ON s.store_id = st.store_id
-JOIN dim_product p ON s.product_id = p.product_id;
+LEFT JOIN dim_store st ON s.store_id = st.store_id
+LEFT JOIN dim_product p ON s.product_id = p.product_id;
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_promo_lift
 COMMENT 'Average daily units on promotion vs. without promotion, per product and discount level'

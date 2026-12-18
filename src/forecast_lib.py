@@ -14,9 +14,10 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OrdinalEncoder
 
+from calendar_constants import HOLIDAYS
+
 HORIZON = 28
 LAGS = [28, 35, 42, 49, 364]  # same weekday, 4-7 weeks back, and one year back
-HOLIDAYS = {(1, 1), (3, 24), (4, 2), (5, 1), (5, 25), (6, 20), (7, 9), (12, 8), (12, 25)}
 CATEGORICAL = ["store_id", "product_id", "category", "region", "store_format"]
 NUMERIC = (
     [f"lag_{lag}" for lag in LAGS]
@@ -30,7 +31,13 @@ def build_panel(sales: pd.DataFrame, stores: pd.DataFrame, products: pd.DataFram
                 promotions: pd.DataFrame, end_date: str | None = None) -> pd.DataFrame:
     """Full store x product x day grid from the first sales day to end_date
     (default: last sales day + HORIZON). Days without sales get 0 units;
-    days after the last sale keep NaN units (they are the ones to forecast)."""
+    days after the last sale keep NaN units (they are the ones to forecast).
+
+    Assumption: a missing store x product x day means nothing was sold, so it becomes a real 0. That is
+    wrong in two cases. Days before a store opened (stores.open_date, when that column is present) are
+    removed from the panel instead of becoming zeros. Rows the pipeline dropped as invalid (no store,
+    negative units) cannot be told apart from days without sales here, so they also count as 0; the
+    generator injects such rows on purpose and they are about 0.1% of the rows."""
     sales = sales.copy()
     sales["sale_date"] = pd.to_datetime(sales["sale_date"])
     daily = sales.groupby(["sale_date", "store_id", "product_id"], as_index=False)[TARGET].sum()
@@ -45,25 +52,44 @@ def build_panel(sales: pd.DataFrame, stores: pd.DataFrame, products: pd.DataFram
     panel.loc[(panel["sale_date"] <= last_sale) & panel[TARGET].isna(), TARGET] = 0.0
 
     panel = panel.merge(stores[["store_id", "region", "store_format"]], on="store_id")
+    if "open_date" in stores.columns:
+        opened = stores.set_index("store_id")["open_date"].pipe(pd.to_datetime)
+        first_day = panel["store_id"].map(opened).fillna(pd.Timestamp.min)
+        panel = panel[panel["sale_date"] >= first_day]  # no zeros before the store existed
     panel = panel.merge(products[["product_id", "category"]], on="product_id")
     panel["discount_pct"] = _discounts(panel, promotions)
     return panel.sort_values(["store_id", "product_id", "sale_date"]).reset_index(drop=True)
 
 
 def _discounts(panel: pd.DataFrame, promotions: pd.DataFrame) -> np.ndarray:
-    """Planned discount for each row (promotions are known in advance, so this is a valid future feature)."""
-    out = np.zeros(len(panel))
-    dates = panel["sale_date"].values
-    for pr in promotions.itertuples():
-        mask = (
-            (panel["product_id"].values == pr.product_id)
-            & (dates >= np.datetime64(pd.Timestamp(pr.start_date)))
-            & (dates <= np.datetime64(pd.Timestamp(pr.end_date)))
-        )
-        if isinstance(pr.region, str) and pr.region:
-            mask &= panel["region"].values == pr.region
-        out[mask] = np.maximum(out[mask], pr.discount_pct)
-    return out
+    """Planned discount for each row (promotions are known in advance, so this is a valid future feature).
+
+    Each promotion is expanded to one row per day it runs; the highest discount per (product, [region,] day)
+    is then joined to the panel. Same result as testing every promotion against every panel row, without the
+    promotions x rows cost."""
+    if promotions.empty:
+        return np.zeros(len(panel))
+    start = pd.to_datetime(promotions["start_date"]).to_numpy("datetime64[D]")
+    end = pd.to_datetime(promotions["end_date"]).to_numpy("datetime64[D]")
+    days = np.clip((end - start).astype(int) + 1, 0, None)
+    owner = np.repeat(np.arange(len(promotions)), days)
+    offset = np.arange(days.sum()) - np.repeat(np.cumsum(days) - days, days)
+    region = promotions["region"].where(promotions["region"].map(lambda r: isinstance(r, str) and bool(r)), "").to_numpy()
+    expanded = pd.DataFrame({
+        "product_id": promotions["product_id"].to_numpy()[owner],
+        "region": region[owner],
+        "sale_date": (start[owner] + offset.astype("timedelta64[D]")).astype("datetime64[ns]"),
+        "promo_discount": promotions["discount_pct"].to_numpy(float)[owner],
+    })
+    keys = {"chain": ["product_id", "sale_date"], "region": ["product_id", "region", "sale_date"]}
+    best = np.zeros(len(panel))
+    for name, subset in (("chain", expanded[expanded["region"] == ""]), ("region", expanded[expanded["region"] != ""])):
+        if subset.empty:
+            continue
+        top = subset.groupby(keys[name], as_index=False)["promo_discount"].max()
+        joined = panel[keys[name]].merge(top, how="left", on=keys[name])["promo_discount"].fillna(0.0).to_numpy()
+        best = np.maximum(best, joined)
+    return best
 
 
 def add_features(panel: pd.DataFrame) -> pd.DataFrame:
@@ -71,10 +97,10 @@ def add_features(panel: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby(["store_id", "product_id"], sort=False)[TARGET]
     for lag in LAGS:
         df[f"lag_{lag}"] = g.shift(lag)
-    shifted = g.shift(HORIZON)
-    key = [df["store_id"], df["product_id"]]
-    df["mean_28_lag28"] = shifted.groupby(key).transform(lambda s: s.rolling(28, min_periods=7).mean())
-    df["mean_7_lag28"] = shifted.groupby(key).transform(lambda s: s.rolling(7, min_periods=3).mean())
+    # Built-in grouped rolling windows (no Python lambda per series); results come back in the panel's row order
+    shifted = df.assign(_shifted=g.shift(HORIZON)).groupby(["store_id", "product_id"], sort=False)["_shifted"]
+    df["mean_28_lag28"] = shifted.rolling(28, min_periods=7).mean().droplevel([0, 1]).reindex(df.index)
+    df["mean_7_lag28"] = shifted.rolling(7, min_periods=3).mean().droplevel([0, 1]).reindex(df.index)
 
     d = df["sale_date"]
     df["dow"] = d.dt.dayofweek
@@ -117,15 +143,41 @@ def seasonal_naive(df: pd.DataFrame) -> pd.Series:
 
 
 def wape(actual, forecast) -> float:
-    """Weighted absolute percentage error: sum |error| / sum actual."""
+    """Weighted absolute percentage error: sum |error| / sum actual. NaN when total actual is zero
+    (the ratio is undefined; NaN is explicit, a number such as 0 would look like a perfect forecast)."""
     actual, forecast = np.asarray(actual, float), np.asarray(forecast, float)
-    return float(np.abs(actual - forecast).sum() / actual.sum())
+    total = actual.sum()
+    if total == 0:
+        return float("nan")
+    return float(np.abs(actual - forecast).sum() / total)
 
 
 def bias(actual, forecast) -> float:
-    """Positive = over-forecast."""
+    """Positive = over-forecast. NaN when total actual is zero."""
     actual, forecast = np.asarray(actual, float), np.asarray(forecast, float)
-    return float((forecast - actual).sum() / actual.sum())
+    total = actual.sum()
+    if total == 0:
+        return float("nan")
+    return float((forecast - actual).sum() / total)
+
+
+def finite_metrics(metrics: dict) -> dict:
+    """Only the metrics that have a value: MLflow should not receive NaN."""
+    return {k: v for k, v in metrics.items() if np.isfinite(v)}
+
+
+PROMOTION_TOLERANCE = 0.02  # a candidate may be this much (relative) worse than the champion and still replace it
+
+
+def should_promote(candidate_wape: float, champion_wape: float | None, tolerance: float = PROMOTION_TOLERANCE) -> bool:
+    """Champion gate: promote when there is no champion yet (or its backtest WAPE is unknown), or when the
+    candidate's backtest WAPE is not worse than the champion's by more than the relative tolerance.
+    A candidate without a usable WAPE is never promoted."""
+    if candidate_wape is None or not np.isfinite(candidate_wape):
+        return False
+    if champion_wape is None or not np.isfinite(champion_wape):
+        return True
+    return candidate_wape <= champion_wape * (1 + tolerance)
 
 
 def split_backtest(features: pd.DataFrame):
@@ -144,4 +196,5 @@ def accuracy_table(test: pd.DataFrame, pred_col: str = "forecast") -> pd.DataFra
             "actual_units": float(grp[TARGET].sum()), "forecast_units": float(grp[pred_col].sum()),
             "wape": wape(grp[TARGET], grp[pred_col]), "bias": bias(grp[TARGET], grp[pred_col]),
         })
-    return pd.DataFrame(rows).sort_values("wape", ascending=False).reset_index(drop=True)
+    # Series with no actual units have no defined error (NaN): sorted last here, and filtered out of the watchlist query.
+    return pd.DataFrame(rows).sort_values("wape", ascending=False, na_position="last").reset_index(drop=True)

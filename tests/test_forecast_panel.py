@@ -65,3 +65,22 @@ def test_planned_discounts_apply_by_region_and_chain_wide(stores, products, sale
     future = pd.Timestamp("2026-10-22")
     assert panel.loc[(future, "S01", "P003"), "discount_pct"] == 0.3
     assert np.isnan(panel.loc[(future, "S01", "P003"), TARGET])
+
+
+def test_days_before_a_store_opened_are_not_zero_filled():
+    stores, products, promotions = _dims()
+    stores["open_date"] = "2026-01-03"
+    sales = pd.DataFrame({
+        "sale_date": ["2026-01-03", "2026-01-04", "2026-01-06"],
+        "store_id": "S01", "product_id": "P001", TARGET: [5, 6, 7],
+    })
+    panel = build_panel(sales, stores, products, promotions)
+    assert panel["sale_date"].min() == pd.Timestamp("2026-01-03")
+    assert panel.set_index("sale_date").loc["2026-01-05", TARGET] == 0.0  # open and silent: a real zero
+
+
+def test_store_without_open_date_keeps_its_whole_history():
+    stores, products, promotions = _dims()
+    stores["open_date"] = pd.NaT
+    sales = pd.DataFrame({"sale_date": ["2026-01-01", "2026-01-02"], "store_id": "S01", "product_id": "P001", TARGET: [1, 2]})
+    assert len(build_panel(sales, stores, products, promotions)) == 2 + HORIZON

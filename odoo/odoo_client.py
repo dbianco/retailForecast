@@ -17,15 +17,18 @@ import os
 import random
 import sys
 import time
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 import requests
 
 from jsonlog import emit
 
 logger = logging.getLogger("odoo.client")
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class OdooError(Exception):
@@ -88,14 +91,28 @@ def _parse_retry_after(value: Optional[str]) -> Optional[float]:
     return seconds if seconds >= 0 else None
 
 
+def _parse_dotenv_line(line: str):
+    """KEY=VALUE -> (key, value); accepts `export KEY=...` and single or double quotes around the value."""
+    line = line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    key, value = line.split("=", 1)
+    key = key.strip()
+    if key.startswith("export "):
+        key = key[len("export "):].strip()
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return (key, value) if key else None
+
+
 def _load_dotenv() -> None:
     env = Path(__file__).with_name(".env")
     if env.exists():
-        for line in env.read_text().splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip())
+        for line in env.read_text(encoding="utf-8").splitlines():
+            parsed = _parse_dotenv_line(line)
+            if parsed:
+                os.environ.setdefault(*parsed)
 
 
 class OdooClient:
@@ -108,6 +125,8 @@ class OdooClient:
         if not key:
             print("Set ODOO_API_KEY to your Odoo API key (environment variable or odoo/.env)", file=sys.stderr)
             raise SystemExit(2)
+        if urlparse(self.url).scheme == "http" and urlparse(self.url).hostname not in LOCAL_HOSTS:
+            warnings.warn(f"{self.url} is plain http: the API key and the data travel unencrypted. Use https.", stacklevel=2)
         self.api_key = key  # exposed so the entry point can configure log redaction; never log it
         self.timeout = timeout
         self.policy = policy or RetryPolicy()
