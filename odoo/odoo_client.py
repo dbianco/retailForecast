@@ -176,6 +176,10 @@ class OdooClient:
     def search_read(self, model: str, domain=None, fields=None, **kw):
         return self.call(model, "search_read", domain=domain or [], fields=fields or [], **kw)
 
+    def search_ids(self, model: str, domain=None, limit: int = 1000, offset: int = 0) -> list[int]:
+        """Ids only, ordered by id so pages are stable. Uses ``search`` (no record payload) and inherits the retry."""
+        return self.call(model, "search", domain=domain or [], order="id", limit=limit, offset=offset)
+
     def create(self, model: str, vals_list: list[dict]) -> list[int]:
         # Writes are not idempotent: never retry them.
         return self.call(model, "create", retry=False, vals_list=vals_list)

@@ -11,7 +11,7 @@ Run the same checks before you push (Python 3.11 matches CI; 3.9+ works locally)
 pip install -r requirements-dev.txt   # pytest, ruff, sqlfluff, numpy, pandas, scikit-learn
 ruff check .                          # Python lint
 sqlfluff lint src                     # SQL lint (Databricks dialect)
-pytest                                # tests, about 10 seconds
+pytest                                # tests, about 10 seconds (includes the DuckDB SQL tests)
 databricks bundle validate            # needs `databricks auth login`
 ```
 
@@ -20,6 +20,10 @@ Configuration for all three tools is in `pyproject.toml`. CI installs only what 
 
 Notes:
 
+- SQL tests: `tests/sql_harness.py` runs `src/pipeline/crm_pipeline.sql` in DuckDB (it rewrites the few Databricks-only
+  constructs and reads JSON Lines fixtures from `tests/fixtures/sql/odoo/`, which mirror the raw volume). Use
+  `build_database(fixtures_dir)` in a test; copy the fixtures to a temp folder to build a scenario (see `tests/test_deletes_sql.py`).
+  Avoid `--` and `;` inside SQL string literals: the harness splits statements naively.
 - `tests/fixtures/` is a small committed slice of the sample data (2 stores, 3 products, 120 days);
   `python tests/fixtures/build_fixtures.py` rebuilds it. Never edit `data/`: it holds deliberately bad rows.
 - The generator lives in `src/generate_data_lib.py`; `src/01_generate_data.py` is a thin notebook wrapper.

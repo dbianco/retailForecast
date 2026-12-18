@@ -20,7 +20,9 @@ Reliability: a model's watermark only moves after its file was delivered to the 
 the state file is replaced atomically, temporary Odoo errors are retried with backoff, and every event is a JSON
 line on stderr. Exit codes: 0 all models finished, 1 at least one model failed, 2 credentials rejected or missing.
 
-Hard deletes in Odoo are not captured (only archived records are); see the design doc.
+Hard deletes are detected by a separate weekly mode, ``--reconcile``: it lists every existing id (archived included)
+of crm.lead and res.partner and writes one snapshot file per model to <out>/odoo/ids_<model>/. The pipeline drops
+records missing from the latest snapshot. Reconcile never reads or writes the watermark state file.
 """
 from __future__ import annotations
 
@@ -57,6 +59,8 @@ MODELS = {
     "res.users": ([["share", "=", False]], ["name", "login", "write_date"]),
 }
 PAGE = 500
+RECONCILE_MODELS = ("crm.lead", "res.partner")
+ID_PAGE = 1000
 
 
 def normalize(record: dict, types: dict[str, str]) -> dict:
@@ -146,13 +150,21 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="./extract", help="local output folder")
     ap.add_argument("--volume", help="Unity Catalog volume path to upload to, e.g. /Volumes/workspace/retail_demo/raw")
-    ap.add_argument("--state", default=str(Path(__file__).with_name("extract_state.json")))
+    ap.add_argument("--state", default=None,
+                    help="watermark state file (default: extract_state.json next to this script)")
     ap.add_argument("--full", action="store_true", help="ignore watermarks and extract everything")
+    ap.add_argument("--reconcile", action="store_true",
+                    help="write id snapshots (crm.lead, res.partner) so the pipeline can drop deleted records")
     ap.add_argument("--max-attempts", type=_positive_int, default=defaults.max_attempts,
                     help="attempts per Odoo call before giving up (default %(default)s)")
     ap.add_argument("--max-wait", type=_positive_int, default=int(defaults.max_delay),
                     help="longest wait between retries, in seconds (default %(default)s)")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.reconcile and (args.full or args.state is not None):
+        ap.error("--reconcile cannot be combined with --full or --state")
+    if args.state is None:
+        args.state = str(Path(__file__).with_name("extract_state.json"))
+    return args
 
 
 def _model_done(model, records_read, t0, file, delivery, marker):
@@ -231,11 +243,66 @@ def run(client, out, volume, state_path, full=False, uploader=None, now=None) ->
     return finish(1 if failed else 0)
 
 
+def list_ids(client: OdooClient, model: str) -> list[int]:
+    """Every existing id of a model, archived included, read page by page (all pages or an exception)."""
+    domain = [["active", "in", [True, False]]]
+    ids: list[int] = []
+    offset = 0
+    while True:
+        page = client.search_ids(model, domain, limit=ID_PAGE, offset=offset)
+        ids.extend(page)
+        if len(page) < ID_PAGE:
+            return ids
+        offset += ID_PAGE
+
+
+def reconcile(client, out, volume, uploader=None, now=None) -> int:
+    """Write one id snapshot per model (all-or-nothing per model). Exit code: 0 ok, 1 a model failed, 2 credentials."""
+    started = time.monotonic()
+    emit(logger, "reconcile_started", delivery=bool(volume), models=len(RECONCILE_MODELS))
+    if volume and uploader is None:
+        uploader = databricks_uploader()
+    ok = failed = 0
+    for model in RECONCILE_MODELS:
+        run_ts = now or datetime.now(timezone.utc)  # taken before the first request of this model
+        folder = model.replace(".", "_")
+        try:
+            ids = list_ids(client, model)
+            rows = [{"id": i, "model": model, "snapshot_at": run_ts.isoformat()} for i in ids]
+            if not rows:  # a marker row tells an empty CRM apart from a failed run
+                rows = [{"id": None, "model": model, "snapshot_at": run_ts.isoformat()}]
+            path = Path(out) / "odoo" / f"ids_{folder}" / f"{folder}_ids_{run_ts.strftime('%Y%m%dT%H%M%SZ')}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            os.replace(tmp, path)  # the final name only ever holds a complete file
+            if volume:
+                try:
+                    uploader(path, f"{volume.rstrip('/')}/odoo/ids_{folder}/{path.name}")
+                except Exception as err:
+                    path.unlink(missing_ok=True)
+                    raise OdooError(f"upload failed: {type(err).__name__}") from None
+        except OdooAuthError as err:
+            emit(logger, "auth_failed", level=logging.ERROR, error=str(err))
+            return 2
+        except OdooError as err:
+            failed += 1
+            emit(logger, "reconcile_model_failed", level=logging.ERROR, model=model,
+                 error_class=type(err).__name__, error=str(err))
+            continue
+        ok += 1
+        emit(logger, "reconcile_model_ok", model=model, ids=len(ids), file=str(path))
+    emit(logger, "reconcile_done", models_ok=ok, models_failed=failed, duration_s=round(time.monotonic() - started, 3))
+    return 1 if failed else 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     policy = RetryPolicy(max_attempts=args.max_attempts, max_delay=float(args.max_wait))
     client = OdooClient(policy=policy)
     setup_logging(client.api_key)
+    if args.reconcile:
+        return reconcile(client, args.out, args.volume)
     return run(client, args.out, args.volume, args.state, full=args.full)
 
 
