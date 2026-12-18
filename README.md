@@ -55,9 +55,8 @@ The generator builds in realistic patterns so the dashboard and the model have s
 | Odoo model | Records | Fields extracted |
 | --- | --- | --- |
 | crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, write\_date |
-| res.partner (companies) | 151 | name, city, country, industry tag, email, write\_date |
+| res.partner (companies) | 151 | name, city, country, industry tag, write\_date |
 | crm.tag, res.partner.category | 12, 7 | store tags, industry tags |
-| crm.stage, crm.team, crm.lost.reason, res.users | 4, 9, 5, 7 | lookup names |
 
 Win rates differ by design so the analysis has something to find. Cafes win 69% of the time and schools 28%. By region, Patagonia wins 59% and Costa 35%. Price and competitors explain two thirds of lost deals.
 

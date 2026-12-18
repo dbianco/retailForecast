@@ -29,7 +29,9 @@ from pathlib import Path
 
 from odoo_client import OdooClient
 
-# model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments.
+# model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments, and no personal
+# data nobody reads (no res.users logins, no partner emails). Every model here has a bronze or dim table in
+# src/pipeline/crm_pipeline.sql; stage, team, lost reason and salesperson names travel as <field>_name columns of crm.lead.
 MODELS = {
     "crm.lead": ([["active", "in", [True, False]]], [
         "name", "type", "partner_id", "team_id", "user_id", "stage_id", "tag_ids", "expected_revenue",
@@ -37,14 +39,10 @@ MODELS = {
         "city", "create_date", "write_date",
     ]),
     "res.partner": ([["is_company", "=", True], ["active", "in", [True, False]]], [
-        "name", "city", "country_id", "category_id", "email", "active", "create_date", "write_date",
+        "name", "city", "country_id", "category_id", "active", "create_date", "write_date",
     ]),
-    "crm.stage": ([], ["name", "sequence", "is_won", "write_date"]),
-    "crm.team": ([["active", "in", [True, False]]], ["name", "user_id", "active", "write_date"]),
     "crm.tag": ([], ["name", "write_date"]),
-    "crm.lost.reason": ([["active", "in", [True, False]]], ["name", "active", "write_date"]),
     "res.partner.category": ([], ["name", "write_date"]),
-    "res.users": ([["share", "=", False]], ["name", "login", "write_date"]),
 }
 PAGE = 500
 

@@ -236,3 +236,9 @@ def test_main_failure_leaves_the_previous_state_untouched(stub_main):
     with pytest.raises(RuntimeError):
         run_main()
     assert json.loads((tmp / "state.json").read_text(encoding="utf-8")) == {"old": True}
+
+
+def test_extracted_models_carry_no_login_or_email():
+    assert "res.users" not in ex.MODELS
+    for model, (_domain, fields) in ex.MODELS.items():
+        assert not {"login", "email"} & set(fields), model
