@@ -30,7 +30,13 @@ def build_panel(sales: pd.DataFrame, stores: pd.DataFrame, products: pd.DataFram
                 promotions: pd.DataFrame, end_date: str | None = None) -> pd.DataFrame:
     """Full store x product x day grid from the first sales day to end_date
     (default: last sales day + HORIZON). Days without sales get 0 units;
-    days after the last sale keep NaN units (they are the ones to forecast)."""
+    days after the last sale keep NaN units (they are the ones to forecast).
+
+    Assumption: a missing store x product x day means nothing was sold, so it becomes a real 0. That is
+    wrong in two cases. Days before a store opened (stores.open_date, when that column is present) are
+    removed from the panel instead of becoming zeros. Rows the pipeline dropped as invalid (no store,
+    negative units) cannot be told apart from days without sales here, so they also count as 0; the
+    generator injects such rows on purpose and they are about 0.1% of the rows."""
     sales = sales.copy()
     sales["sale_date"] = pd.to_datetime(sales["sale_date"])
     daily = sales.groupby(["sale_date", "store_id", "product_id"], as_index=False)[TARGET].sum()
@@ -45,6 +51,10 @@ def build_panel(sales: pd.DataFrame, stores: pd.DataFrame, products: pd.DataFram
     panel.loc[(panel["sale_date"] <= last_sale) & panel[TARGET].isna(), TARGET] = 0.0
 
     panel = panel.merge(stores[["store_id", "region", "store_format"]], on="store_id")
+    if "open_date" in stores.columns:
+        opened = stores.set_index("store_id")["open_date"].pipe(pd.to_datetime)
+        first_day = panel["store_id"].map(opened).fillna(pd.Timestamp.min)
+        panel = panel[panel["sale_date"] >= first_day]  # no zeros before the store existed
     panel = panel.merge(products[["product_id", "category"]], on="product_id")
     panel["discount_pct"] = _discounts(panel, promotions)
     return panel.sort_values(["store_id", "product_id", "sale_date"]).reset_index(drop=True)
