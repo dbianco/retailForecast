@@ -6,8 +6,8 @@
 # MAGIC
 # MAGIC 1. Reads the clean tables the pipeline produced (`silver_sales`, `dim_store`, `dim_product`, `dim_promotion`).
 # MAGIC 2. **Backtest**: trains on all history except the last 28 days, forecasts those days and compares with a seasonal-naive baseline. Metrics go to MLflow and the per store/product error to the `forecast_accuracy` table.
-# MAGIC 3. **Final model**: retrains on all history and registers it in Unity Catalog as `demand_forecast`, alias `champion`.
-# MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast`, ready for the dashboard and Genie.
+# MAGIC 3. **Final model**: retrains on all history and registers it in Unity Catalog as `demand_forecast`. The new version gets the alias `champion` only if its backtest WAPE is not worse than the current champion's (within a small tolerance), and only after the tables below are written.
+# MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast` with the champion model, ready for the dashboard and Genie.
 # MAGIC
 # MAGIC Feature and model code lives in `forecast_lib.py` next to this notebook.
 
@@ -37,6 +37,7 @@ from forecast_lib import (
     build_panel,
     model_input,
     seasonal_naive,
+    should_promote,
     split_backtest,
     train_model,
     wape,
@@ -133,8 +134,20 @@ with mlflow.start_run(run_name="final") as run:
     mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "trained_through": str(known["sale_date"].max().date())})
 
 version = info.registered_model_version
-MlflowClient().set_registered_model_alias(MODEL_NAME, "champion", version)
-print(f"Registered {MODEL_NAME} version {version} as @champion")
+client = MlflowClient()
+# The champion's own backtest WAPE is stored as a model version tag when it is promoted (see section 4).
+client.set_model_version_tag(MODEL_NAME, version, "backtest_wape", f"{metrics['wape']:.6f}")
+try:
+    champion = client.get_model_version_by_alias(MODEL_NAME, "champion")
+except mlflow.exceptions.MlflowException:  # no champion yet
+    champion = None
+champion_wape = float(champion.tags["backtest_wape"]) if champion is not None and "backtest_wape" in champion.tags else None
+promote = should_promote(metrics["wape"], champion_wape)
+print(f"Registered {MODEL_NAME} version {version}: backtest WAPE {metrics['wape']:.4f} vs champion {champion_wape} -> "
+      f"{'promote' if promote else 'keep current champion'}")
+# Score with the model that will be champion, so the table never comes from a rejected candidate
+scoring_model = final_model if promote else mlflow.sklearn.load_model(f"models:/{MODEL_NAME}@champion")
+scoring_version = version if promote else champion.version
 
 # COMMAND ----------
 
@@ -142,10 +155,10 @@ print(f"Registered {MODEL_NAME} version {version} as @champion")
 
 # COMMAND ----------
 
-future["forecast_units"] = final_model.predict(model_input(future)).round(1)
+future["forecast_units"] = scoring_model.predict(model_input(future)).round(1)
 forecast = future[["sale_date", "store_id", "product_id", "category", "region", "discount_pct", "forecast_units"]].copy()
 forecast["sale_date"] = forecast["sale_date"].dt.date
-forecast["model_version"] = int(version)
+forecast["model_version"] = int(scoring_version)
 forecast["created_at"] = datetime.now(timezone.utc)
 
 (spark.createDataFrame(forecast)
@@ -153,5 +166,18 @@ forecast["created_at"] = datetime.now(timezone.utc)
     .saveAsTable(fq("gold_demand_forecast")))
 
 spark.sql(f"COMMENT ON TABLE {fq('gold_demand_forecast')} IS "
-          f"'Daily unit forecast per store and product for the next {HORIZON} days, from model {MODEL_NAME} version {version}'")
+          f"'Daily unit forecast per store and product for the next {HORIZON} days, from model {MODEL_NAME} version {scoring_version}'")
 display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecast_units"))
+
+# COMMAND ----------
+
+# MAGIC %md ## 5. Promote the candidate
+# MAGIC The alias moves last, after `forecast_accuracy` and `gold_demand_forecast` are written, so a failed run never leaves a new champion without its tables.
+
+# COMMAND ----------
+
+if promote:
+    client.set_registered_model_alias(MODEL_NAME, "champion", version)
+    print(f"{MODEL_NAME} version {version} is now @champion")
+else:
+    print(f"{MODEL_NAME} version {version} registered but not promoted; @champion stays on version {scoring_version}")

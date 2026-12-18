@@ -128,6 +128,20 @@ def bias(actual, forecast) -> float:
     return float((forecast - actual).sum() / actual.sum())
 
 
+PROMOTION_TOLERANCE = 0.02  # a candidate may be this much (relative) worse than the champion and still replace it
+
+
+def should_promote(candidate_wape: float, champion_wape: float | None, tolerance: float = PROMOTION_TOLERANCE) -> bool:
+    """Champion gate: promote when there is no champion yet (or its backtest WAPE is unknown), or when the
+    candidate's backtest WAPE is not worse than the champion's by more than the relative tolerance.
+    A candidate without a usable WAPE is never promoted."""
+    if candidate_wape is None or not np.isfinite(candidate_wape):
+        return False
+    if champion_wape is None or not np.isfinite(champion_wape):
+        return True
+    return candidate_wape <= champion_wape * (1 + tolerance)
+
+
 def split_backtest(features: pd.DataFrame):
     """Train on everything up to the last HORIZON days of actuals; test on those days."""
     known = features[features[TARGET].notna() & features["lag_49"].notna()]
