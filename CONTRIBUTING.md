@@ -52,15 +52,35 @@ and GitHub treats a skipped job as passing. Lint and tests still run on forks.
 
 ## Workspace token (`bundle-validate`)
 
-`bundle-validate` authenticates to your Databricks workspace from two repository secrets. Nothing is
-committed and nothing is deployed: the job only runs `databricks bundle validate`.
+`bundle-validate` authenticates to your Databricks workspace from two secrets of the GitHub Environment
+`databricks-validate`. Nothing is committed and nothing is deployed: the job only runs
+`databricks bundle validate`.
+
+Why an environment: a repository secret can be read by any workflow run in the repo, including one
+from a same-repo pull request branch that edits `ci.yml` to print it. An environment secret is only
+released to a job that targets the environment, and the environment's protection rules decide whether
+the job may start.
+
+Setup (maintainer, GitHub settings only, nothing here can be committed):
+
+1. Settings, Environments, New environment, name it exactly `databricks-validate`.
+2. Protection rules: tick "Required reviewers" and add yourself (each run of `bundle-validate` then waits
+   for an approval, so check the workflow file changes in the PR before approving), and under
+   "Deployment branches and tags" select "Selected branches and tags" and allow `main` only if you
+   prefer that PRs never get the token (the job then fails on PRs; keep reviewers instead if you want it
+   to validate PR code).
+3. Add the two secrets below as *environment* secrets, and delete any repository-level secrets with the
+   same names (a repository secret would still be readable by every workflow).
 
 1. In the workspace, create a dedicated personal access token (user menu, Settings, Developer,
    Access tokens). Give it a short lifetime (for example 90 days) and a comment such as `github-ci`.
-2. In GitHub: Settings, Secrets and variables, Actions, New repository secret:
+2. In the environment, Environment secrets, Add secret:
    - `DATABRICKS_HOST`: the workspace URL, for example `https://dbc-xxxx.cloud.databricks.com`
    - `DATABRICKS_TOKEN`: the token
 3. Rotate before expiry: create a new token, update the secret, then revoke the old token.
+
+Least privilege: use a token of a user (or service principal, where the plan has them) that can only
+read what `bundle validate` needs; it never deploys or runs anything.
 
 Caveats:
 

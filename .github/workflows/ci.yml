@@ -46,6 +46,11 @@ jobs:
   bundle-validate:
     name: bundle-validate
     runs-on: ubuntu-latest
+    # The Databricks credentials are environment secrets, not repository secrets, so only this job can read
+    # them and the environment's protection rules (required reviewers, branch restrictions) gate every run.
+    # Without that gate any same-repo branch could edit this workflow and print the token.
+    # The owner must create the environment: see CONTRIBUTING.md, "Workspace token".
+    environment: databricks-validate
     # Secrets are not available to pull requests from forks, so the validation steps are skipped there.
     env:
       CAN_USE_SECRETS: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
