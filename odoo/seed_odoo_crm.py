@@ -50,6 +50,7 @@ NAME_B = {"Restaurant": ["Bodegon", "Parrilla", "Cantina", "Bistro"], "Hotel": [
 SALESPEOPLE = {"AMBA": "Lucia Fernandez", "Centro": "Martin Gomez", "Cuyo": "Valentina Rossi",
                "NOA": "Joaquin Paz", "Patagonia": "Camila Ortiz", "Costa": "Tomas Herrera"}
 EXTRA_LOST_REASONS = ["Chose a competitor", "No budget this year"]
+OPEN_STAGE_NAMES = ("New", "Qualified", "Proposition")
 LOST_WEIGHTS = {"Too expensive": 0.35, "Chose a competitor": 0.30, "Not enough stock": 0.10,
                 "No budget this year": 0.20, "We don't have people/skills": 0.05}
 
@@ -70,9 +71,20 @@ def run():
     odoo = OdooClient()
 
     if odoo.call("crm.lead", "search_count", domain=[["active", "in", [True, False]]]):
-        raise SystemExit("This database already has opportunities. Use a fresh database for the demo.")
+        raise OdooError("This database already has opportunities. Use a fresh database for the demo.")
 
-    stores = list(csv.DictReader(open(args.stores)))
+    # Fail before creating anything if the CRM app is not in its default configuration
+    stages = {s["name"]: s for s in odoo.search_read("crm.stage", [], ["name", "is_won", "sequence"])}
+    existing_reasons = set(by_name(odoo, "crm.lost.reason"))
+    missing_stages = [n for n in OPEN_STAGE_NAMES if n not in stages]
+    missing_reasons = [n for n in LOST_WEIGHTS if n not in existing_reasons | set(EXTRA_LOST_REASONS)]
+    has_won_stage = any(s["is_won"] for s in stages.values())
+    if missing_stages or missing_reasons or not has_won_stage:
+        raise OdooError(f"Odoo CRM is missing stages {missing_stages}, lost reasons {missing_reasons} "
+                        f"or a won stage (present: {has_won_stage}). Install the CRM app with its default data.")
+
+    with open(args.stores, newline="", encoding="utf-8") as fh:
+        stores = list(csv.DictReader(fh))
     regions = sorted({s["region"] for s in stores})
     country_ar = odoo.search_read("res.country", [["code", "=", "AR"]], ["id"])[0]["id"]
 
@@ -94,9 +106,8 @@ def run():
     industry_tag = dict(zip(INDUSTRIES, odoo.create("res.partner.category", [{"name": i} for i in INDUSTRIES])))
     odoo.create("crm.lost.reason", [{"name": n} for n in EXTRA_LOST_REASONS])
     lost_reasons = by_name(odoo, "crm.lost.reason")
-    stages = {s["name"]: s for s in odoo.search_read("crm.stage", [], ["name", "is_won", "sequence"])}
     won_stage = next(s["id"] for s in stages.values() if s["is_won"])
-    open_stages = [stages[n]["id"] for n in ("New", "Qualified", "Proposition")]
+    open_stages = [stages[n]["id"] for n in OPEN_STAGE_NAMES]
     open_prob = {open_stages[0]: 10.0, open_stages[1]: 30.0, open_stages[2]: 60.0}
 
     # Business customers, each served by one store
