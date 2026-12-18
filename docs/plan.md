@@ -98,6 +98,8 @@ Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 
 **Touches.** `odoo/odoo_extract.py`, `src/pipeline/crm_pipeline.sql`, README pipeline section.
 
+**Status.** Implemented on `feature/F3-detect-odoo-deletes`. The tables are `bronze_odoo_id_snapshots` (snapshot history), `crm_latest_snapshot` and `gold_crm_deleted_records` (audit), not `bronze_odoo_ids` and `deleted_crm_records`.
+
 ---
 
 ## F4. Forecast prediction intervals

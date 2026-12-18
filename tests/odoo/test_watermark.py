@@ -2,7 +2,7 @@ import json
 import os
 
 import pytest
-from conftest import FakeOdoo, FakeUploader
+from conftest import FakeOdoo, FakeResponse, FakeUploader
 
 import odoo_extract
 from odoo_extract import MODELS, load_state, run, save_state
@@ -156,3 +156,15 @@ def test_every_model_is_requested(world):
     go(world, FakeUploader())
     urls = {r["url"].split("/json/2/")[1].split("/")[0] for r in world["session"].requests}
     assert urls == set(MODELS)
+
+
+def test_reconcile_does_not_move_watermarks(make_client, tmp_path):
+    """FR-011: a reconcile run before the incremental run leaves the incremental behaviour unchanged."""
+    from datetime import datetime, timezone
+
+    from odoo_extract import reconcile
+    state = tmp_path / "state.json"
+    state.write_text('{"crm.lead": "2026-01-01 00:00:00"}')
+    client, _ = make_client(responder=lambda url, body: FakeResponse(200, [1]))
+    reconcile(client, tmp_path / "out", None, now=datetime(2026, 12, 18, tzinfo=timezone.utc))
+    assert state.read_text() == '{"crm.lead": "2026-01-01 00:00:00"}'

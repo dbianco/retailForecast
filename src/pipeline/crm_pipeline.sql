@@ -24,7 +24,29 @@ FROM STREAM read_files(
   schemaHints => 'id BIGINT, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
 );
 
+CREATE OR REFRESH STREAMING TABLE bronze_odoo_id_snapshots
+COMMENT 'Id snapshots written by the odoo_extract.py reconcile mode: every id that existed in Odoo (archived included) at snapshot_at. Full history, and a row with a null id marks an empty kind'
+AS SELECT
+  id,
+  model,
+  CAST(snapshot_at AS TIMESTAMP) AS snapshot_at,
+  _metadata.file_path AS source_file
+FROM STREAM read_files(
+  '/Volumes/workspace/retail_demo/raw/odoo/ids_*/',
+  format => 'json',
+  schemaHints => 'id BIGINT, model STRING, snapshot_at STRING'
+);
+
+-- The newest snapshot of each model decides which ids still exist. A model without snapshots has no row, so nothing is removed.
+CREATE OR REFRESH MATERIALIZED VIEW crm_latest_snapshot
+COMMENT 'Capture time of the latest id snapshot per Odoo model'
+AS SELECT model, MAX(snapshot_at) AS snapshot_at
+FROM bronze_odoo_id_snapshots
+GROUP BY model;
+
 -- ============ SILVER: current version, typed ============
+-- Records hard-deleted in Odoo are dropped here: a row stays when its model has no snapshot yet, when it was created after the
+-- latest snapshot, or when its id is in that snapshot. Archived records are in the snapshot, so they stay.
 
 CREATE OR REFRESH MATERIALIZED VIEW silver_crm_opportunities (
   CONSTRAINT revenue_not_negative EXPECT (expected_revenue >= 0) ON VIOLATION DROP ROW,
@@ -32,26 +54,29 @@ CREATE OR REFRESH MATERIALIZED VIEW silver_crm_opportunities (
 )
 COMMENT 'Current state of each Odoo opportunity. expected_revenue = expected monthly contract value in USD'
 AS SELECT
-  id AS opportunity_id,
-  name AS opportunity_name,
-  type,
-  partner_id AS customer_id,
-  partner_id_name AS customer_name,
-  team_id_name AS team_name,
-  user_id_name AS salesperson,
-  stage_id_name AS stage,
-  tag_ids,
-  expected_revenue,
-  probability,
-  won_status AS status,
-  active,
-  lost_reason_id_name AS lost_reason,
-  CAST(date_open AS TIMESTAMP) AS opened_at,
-  CAST(date_deadline AS DATE) AS expected_close_date,
-  CAST(date_closed AS TIMESTAMP) AS closed_at,
-  CAST(write_date AS TIMESTAMP) AS odoo_write_date
-FROM bronze_odoo_crm_lead
-QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1;
+  b.id AS opportunity_id,
+  b.name AS opportunity_name,
+  b.type,
+  b.partner_id AS customer_id,
+  b.partner_id_name AS customer_name,
+  b.team_id_name AS team_name,
+  b.user_id_name AS salesperson,
+  b.stage_id_name AS stage,
+  b.tag_ids,
+  b.expected_revenue,
+  b.probability,
+  b.won_status AS status,
+  b.active,
+  b.lost_reason_id_name AS lost_reason,
+  CAST(b.date_open AS TIMESTAMP) AS opened_at,
+  CAST(b.date_deadline AS DATE) AS expected_close_date,
+  CAST(b.date_closed AS TIMESTAMP) AS closed_at,
+  CAST(b.write_date AS TIMESTAMP) AS odoo_write_date
+FROM bronze_odoo_crm_lead b
+LEFT JOIN crm_latest_snapshot ls ON ls.model = 'crm.lead'
+LEFT JOIN bronze_odoo_id_snapshots si ON si.model = ls.model AND si.snapshot_at = ls.snapshot_at AND si.id = b.id
+WHERE ls.model IS NULL OR CAST(b.create_date AS TIMESTAMP) > ls.snapshot_at OR si.id IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (PARTITION BY b.id ORDER BY CAST(b.write_date AS TIMESTAMP) DESC, b._extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_tag
 COMMENT 'Odoo CRM tags. Tags named "S04 Nueva Cordoba" link an opportunity to the store that serves it'
@@ -71,9 +96,12 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer
 COMMENT 'Business customers from Odoo (companies), current version, with industry'
 AS WITH latest AS (
-  SELECT *
-  FROM bronze_odoo_res_partner
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1
+  SELECT b.*
+  FROM bronze_odoo_res_partner b
+  LEFT JOIN crm_latest_snapshot ls ON ls.model = 'res.partner'
+  LEFT JOIN bronze_odoo_id_snapshots si ON si.model = ls.model AND si.snapshot_at = ls.snapshot_at AND si.id = b.id
+  WHERE ls.model IS NULL OR CAST(b.create_date AS TIMESTAMP) > ls.snapshot_at OR si.id IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY b.id ORDER BY CAST(b.write_date AS TIMESTAMP) DESC, b._extracted_at DESC) = 1
 )
 SELECT
   l.id AS customer_id,
@@ -158,3 +186,56 @@ SELECT
 FROM retail r
 JOIN dim_store st ON r.store_id = st.store_id
 LEFT JOIN b2b b ON r.store_id = b.store_id AND r.month = b.month;
+
+-- ============ GOLD: audit of records deleted in Odoo ============
+-- Derived from the snapshot history and the bronze extracts only (no state), so a refresh never duplicates a row and the first
+-- detection date survives a restore. A record is "missing in snapshot S" when it was known before S (create_date, or the first
+-- snapshot that listed it) and S does not list it. first_detected_at is the capture time of the first such snapshot.
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_crm_deleted_records
+COMMENT 'Odoo opportunities and companies deleted in Odoo (never archived ones): first detection time and current status (deleted, or restored when the id came back)'
+AS WITH first_listed AS (
+  SELECT model, id AS record_id, MIN(snapshot_at) AS first_listed_at, MAX(snapshot_at) AS last_seen_present_at
+  FROM bronze_odoo_id_snapshots
+  WHERE id IS NOT NULL
+  GROUP BY model, id
+),
+created AS (
+  SELECT 'crm.lead' AS model, id AS record_id, MIN(CAST(create_date AS TIMESTAMP)) AS created_at
+  FROM bronze_odoo_crm_lead
+  GROUP BY id
+  UNION ALL
+  SELECT 'res.partner' AS model, id AS record_id, MIN(CAST(create_date AS TIMESTAMP)) AS created_at
+  FROM bronze_odoo_res_partner
+  GROUP BY id
+),
+known AS (
+  SELECT
+    COALESCE(f.model, c.model) AS model,
+    COALESCE(f.record_id, c.record_id) AS record_id,
+    LEAST(c.created_at, f.first_listed_at) AS known_since,
+    f.last_seen_present_at
+  FROM first_listed f
+  FULL OUTER JOIN created c ON c.model = f.model AND c.record_id = f.record_id
+),
+snapshots AS (
+  SELECT DISTINCT model, snapshot_at FROM bronze_odoo_id_snapshots
+),
+missing AS (
+  SELECT k.model, k.record_id, s.snapshot_at
+  FROM known k
+  JOIN snapshots s ON s.model = k.model
+  LEFT JOIN bronze_odoo_id_snapshots i ON i.model = s.model AND i.snapshot_at = s.snapshot_at AND i.id = k.record_id
+  WHERE i.id IS NULL AND k.known_since <= s.snapshot_at
+)
+SELECT
+  k.model,
+  k.record_id,
+  MIN(m.snapshot_at) AS first_detected_at,
+  CAST(MIN(m.snapshot_at) AS DATE) AS first_detected_date,
+  CASE WHEN MAX(m.snapshot_at) = l.snapshot_at THEN 'deleted' ELSE 'restored' END AS status,
+  k.last_seen_present_at
+FROM known k
+JOIN missing m ON m.model = k.model AND m.record_id = k.record_id
+JOIN crm_latest_snapshot l ON l.model = k.model
+GROUP BY k.model, k.record_id, l.snapshot_at, k.last_seen_present_at;

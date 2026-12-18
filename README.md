@@ -87,7 +87,11 @@ To see incremental loading, the generator can hold back the last month. A second
 
 The extract runs where it can reach Odoo, such as a laptop or a server on the same network. Free Edition cannot open connections to a private Odoo server, so the files are pushed to it, not pulled.
 
-The JSON-2 API was introduced in Odoo 19. Odoo 19 still accepts the older XML-RPC and JSON-RPC APIs, but has deprecated them, and Odoo plans to remove them in Odoo 22. Hard deletes in Odoo are not captured; only archived records are.
+The JSON-2 API was introduced in Odoo 19. Odoo 19 still accepts the older XML-RPC and JSON-RPC APIs, but has deprecated them, and Odoo plans to remove them in Odoo 22. Hard deletes are found by the weekly reconcile run described next.
+
+**Detecting deleted records.** The `write_date` watermark never sees a record that was deleted in Odoo. A separate weekly mode, `python odoo/odoo_extract.py --reconcile [--out DIR] [--volume PATH]`, lists every existing id of `crm.lead` and `res.partner` (archived ones included, through the domain `active in [True, False]`) with the ids-only `search` call. It writes one snapshot file per model, `odoo/ids_crm_lead/` and `odoo/ids_res_partner/` in the volume, named `<model>_ids_<UTC stamp>.jsonl`. A model whose read or upload fails publishes nothing and the other model still runs (exit code 1). Reconcile never touches the watermark state file and cannot be combined with `--full` or `--state`. Schedule it weekly with cron or any scheduler outside Databricks; the daily extract stays as it is, and the next pipeline run picks the files up.
+
+In the pipeline, `bronze_odoo_id_snapshots` keeps every snapshot, `crm_latest_snapshot` holds the newest capture time per model, and `silver_crm_opportunities` and `dim_crm_customer` keep a row only if its model has no snapshot yet, it was created after the latest snapshot, or its id is in that snapshot. Archived records are in the snapshot, so they stay. `gold_crm_deleted_records` lists each deleted id once with `first_detected_at` (the capture time of the first snapshot that lacked it), its date, and a `status` of `deleted` or `restored` (the id came back later).
 
 **CRM tables** (`src/pipeline/crm_pipeline.sql`, a second source file in the same pipeline):
 
