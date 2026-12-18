@@ -50,7 +50,8 @@ SELECT
   MEASURE(margin_pct) AS margin_pct,
   MEASURE(promo_revenue_share) AS promo_revenue_share
 FROM workspace.retail_demo.sales_metrics
-WHERE sale_date >= DATE '2026-01-01'
+-- Year to date, derived from the data instead of a hard-coded date
+WHERE sale_date >= (SELECT DATE_TRUNC('YEAR', MAX(sale_date)) FROM workspace.retail_demo.gold_daily_sales)
 GROUP BY region, store_name, store_format
 ORDER BY revenue DESC;
 

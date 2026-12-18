@@ -56,13 +56,13 @@ $$;
 
 -- COMMAND ----------
 
--- Try it: revenue and margin by region, last full month
+-- Try it: revenue and margin by region, for the latest month with data
 SELECT
   region,
   MEASURE(revenue) AS revenue,
   MEASURE(gross_margin) AS gross_margin,
   MEASURE(margin_pct) AS margin_pct
 FROM workspace.retail_demo.sales_metrics
-WHERE sale_month = DATE '2026-11-01'
+WHERE sale_month = (SELECT DATE_TRUNC('MONTH', MAX(sale_date)) FROM workspace.retail_demo.gold_daily_sales)
 GROUP BY region
 ORDER BY revenue DESC;
