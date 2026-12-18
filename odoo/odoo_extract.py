@@ -27,7 +27,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from odoo_client import OdooClient
+from odoo_client import OdooClient, OdooError
 
 # model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments, and no personal
 # data nobody reads (no res.users logins, no partner emails). Every model here has a bronze or dim table in
@@ -132,7 +132,7 @@ def write_json_atomic(path: Path, data) -> None:
     os.replace(tmp, path)
 
 
-def main():
+def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="./extract", help="local output folder")
     ap.add_argument("--volume", help="Unity Catalog volume path to upload to, e.g. /Volumes/workspace/retail_demo/raw")
@@ -182,6 +182,13 @@ def main():
         print(f"Uploaded {len(written)} files to {args.volume}/odoo/")
 
     write_json_atomic(state_path, new_state)
+
+
+def main():
+    try:
+        run()
+    except OdooError as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 if __name__ == "__main__":

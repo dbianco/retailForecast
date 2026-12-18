@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from odoo_client import OdooClient
+from odoo_client import OdooClient, OdooError
 
 SEED = 7
 FIRST_OPEN = date(2025, 1, 2)
@@ -62,7 +62,7 @@ def by_name(client: OdooClient, model: str, domain=None) -> dict[str, int]:
     return {r["name"]: r["id"] for r in client.search_read(model, domain or [], ["name"])}
 
 
-def main():
+def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stores", default=str(Path(__file__).resolve().parent.parent / "data/stores/stores.csv"))
     args = ap.parse_args()
@@ -168,6 +168,13 @@ def main():
     print(f"Created {len(users)} salespeople, {len(teams)} teams, {len(store_tag)} store tags, "
           f"{len(companies)} companies and {n_opps} opportunities "
           f"({counts['won']} won, {counts['lost']} lost, {counts['open']} open) in {odoo.url} / {odoo.db}")
+
+
+def main():
+    try:
+        run()
+    except OdooError as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 if __name__ == "__main__":
