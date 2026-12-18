@@ -43,6 +43,25 @@ jobs:
       - name: Run tests
         run: pytest
 
+  odoo:
+    name: odoo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: odoo/requirements.txt
+      # The scripts' own dependency set (not the test set), so a bad bound in odoo/requirements.txt fails here.
+      - run: pip install -r odoo/requirements.txt pytest==9.2.0 pandas==2.3.3
+      - name: Scripts import and show usage
+        run: |
+          python odoo/odoo_extract.py --help
+          python odoo/seed_odoo_crm.py --help
+      - name: Odoo tests
+        run: pytest tests/test_odoo_extract.py tests/test_odoo_client.py
+
   bundle-validate:
     name: bundle-validate
     runs-on: ubuntu-latest
