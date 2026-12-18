@@ -13,7 +13,7 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install -q "mlflow>=3" "scikit-learn>=1.4"
+# MAGIC %pip install -q "mlflow>=3.1,<4" "scikit-learn==1.6.1"  # scikit-learn: same version as requirements-test.txt, so tests run what the notebook runs
 
 # COMMAND ----------
 
@@ -123,7 +123,7 @@ future = features[features[TARGET].isna()].copy()
 
 with mlflow.start_run(run_name="final") as run:
     final_model = train_model(known)
-    sample = model_input(known.sample(1000, random_state=1))
+    sample = model_input(known.sample(min(1000, len(known)), random_state=1))
     info = mlflow.sklearn.log_model(
         final_model,
         name="model",
