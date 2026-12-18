@@ -166,7 +166,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 **Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`)
 
-5. Run `docker compose up -d` in `odoo/`, open http://localhost:8069, create the database `retail_crm` and install the CRM app.
+5. In `odoo/`, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` and `ODOO_ADMIN_PASSWORD`, run `docker compose up -d`, then create the database and install the CRM app with `docker compose run --rm odoo odoo -d retail_crm -i crm --stop-after-init` (the database manager page is disabled and the port is bound to localhost). Open http://localhost:8069.
 6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
 7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities.
 8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel.
