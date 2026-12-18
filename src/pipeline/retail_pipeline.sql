@@ -75,7 +75,12 @@ FROM read_files('/Volumes/workspace/retail_demo/raw/promotions/', format => 'csv
 
 -- ============ GOLD: ready for BI, Genie and ML ============
 
-CREATE OR REFRESH MATERIALIZED VIEW gold_daily_sales
+CREATE OR REFRESH MATERIALIZED VIEW gold_daily_sales (
+  -- Warn only (rows are kept): a sale whose store or product is missing from the dimensions is visible in the
+  -- pipeline's data quality metrics instead of silently disappearing from every dashboard.
+  CONSTRAINT store_in_dim_store EXPECT (store_name IS NOT NULL),
+  CONSTRAINT product_in_dim_product EXPECT (product_name IS NOT NULL)
+)
 COMMENT 'One row per day, store and product with revenue, cost and gross margin in USD. Main table for dashboards and Genie'
 AS SELECT
   s.sale_date,
@@ -95,8 +100,8 @@ AS SELECT
   ROUND(s.units_sold * p.unit_cost, 2) AS cost,
   ROUND(s.net_revenue - s.units_sold * p.unit_cost, 2) AS gross_margin
 FROM silver_sales s
-JOIN dim_store st ON s.store_id = st.store_id
-JOIN dim_product p ON s.product_id = p.product_id;
+LEFT JOIN dim_store st ON s.store_id = st.store_id
+LEFT JOIN dim_product p ON s.product_id = p.product_id;
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_promo_lift
 COMMENT 'Average daily units on promotion vs. without promotion, per product and discount level'
