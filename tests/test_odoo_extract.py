@@ -194,14 +194,14 @@ def test_main_writes_jsonl_and_state_then_second_run_finds_no_changes(stub_main)
     run_main()
     files = list((tmp / "out" / "odoo" / "crm_tag").glob("*.jsonl"))
     assert len(files) == 1
-    rows = [json.loads(line) for line in files[0].read_text().splitlines()]
+    rows = [json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
     assert [r["id"] for r in rows] == [1, 2] and all("_extracted_at" in r for r in rows)
-    state = json.loads((tmp / "state.json").read_text())
+    state = json.loads((tmp / "state.json").read_text(encoding="utf-8"))
     assert state["crm.tag"] == {"write_date": "2026-01-01 10:00:05", "ids": [2]}
 
     run_main()  # nothing changed: only record 2 sits at the watermark and it was already extracted
     assert len(list((tmp / "out" / "odoo" / "crm_tag").glob("*.jsonl"))) == 1
-    assert json.loads((tmp / "state.json").read_text()) == state
+    assert json.loads((tmp / "state.json").read_text(encoding="utf-8")) == state
 
 
 def test_main_full_ignores_the_watermark(stub_main):
@@ -210,3 +210,29 @@ def test_main_full_ignores_the_watermark(stub_main):
     (tmp / "state.json").write_text(json.dumps({"crm.tag": {"write_date": "2026-01-01 10:00:00", "ids": [1]}}))
     run_main("--full")
     assert len(list((tmp / "out" / "odoo" / "crm_tag").glob("*.jsonl"))) == 1
+
+
+def test_main_writes_non_ascii_names_as_utf8(stub_main):
+    build, run_main, tmp = stub_main
+    build([rec(1, "2026-01-01 10:00:00", name="S04 Nueva Córdoba")])
+    run_main()
+    (f,) = (tmp / "out" / "odoo" / "crm_tag").glob("*.jsonl")
+    assert "Nueva Córdoba" in f.read_bytes().decode("utf-8")
+
+
+def test_write_json_atomic_replaces_the_file_and_leaves_no_temp(tmp_path):
+    target = tmp_path / "state.json"
+    ex.write_json_atomic(target, {"a": 1})
+    ex.write_json_atomic(target, {"a": 2})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 2}
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_main_failure_leaves_the_previous_state_untouched(stub_main):
+    build, run_main, tmp = stub_main
+    odoo = build([rec(1, "2026-01-01 10:00:00")])
+    (tmp / "state.json").write_text('{"old": true}', encoding="utf-8")
+    odoo.fields_get = lambda model: (_ for _ in ()).throw(RuntimeError("odoo down"))
+    with pytest.raises(RuntimeError):
+        run_main()
+    assert json.loads((tmp / "state.json").read_text(encoding="utf-8")) == {"old": True}

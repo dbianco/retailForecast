@@ -21,7 +21,7 @@ import requests
 def _load_dotenv() -> None:
     env = Path(__file__).with_name(".env")
     if env.exists():
-        for line in env.read_text().splitlines():
+        for line in env.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)

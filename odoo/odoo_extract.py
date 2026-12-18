@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -125,6 +126,14 @@ class Watermark:
         return None if self.top is None else {"write_date": self.top, "ids": sorted(self.ids)}
 
 
+def write_json_atomic(path: Path, data) -> None:
+    """Write via a temp file in the same folder and os.replace, so a crash never leaves a truncated state file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="./extract", help="local output folder")
@@ -135,7 +144,7 @@ def main():
 
     odoo = OdooClient()
     state_path = Path(args.state)
-    state = {} if args.full or not state_path.exists() else json.loads(state_path.read_text())
+    state = {} if args.full or not state_path.exists() else json.loads(state_path.read_text(encoding="utf-8"))
     run_ts = datetime.now(timezone.utc)
     stamp = run_ts.strftime("%Y%m%dT%H%M%SZ")
     written = []
@@ -150,7 +159,7 @@ def main():
         count = 0
         # Stream to disk page by page: memory stays flat however many records changed
         part = path.with_name(path.name + ".part")  # renamed only when complete: no half-written file under the final name
-        with part.open("w") as fh:
+        with part.open("w", encoding="utf-8") as fh:
             for r in extract_model(odoo, model, since, seen_ids):
                 mark.update(r)
                 r["_extracted_at"] = run_ts.isoformat()
@@ -174,7 +183,7 @@ def main():
                 w.files.upload(f"{args.volume.rstrip('/')}/{rel}", fh, overwrite=True)
         print(f"Uploaded {len(written)} files to {args.volume}/odoo/")
 
-    state_path.write_text(json.dumps(new_state, indent=2))
+    write_json_atomic(state_path, new_state)
 
 
 if __name__ == "__main__":
