@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from forecast_lib import HORIZON, LAGS, NUMERIC, TARGET, add_features, build_panel
+from forecast_lib import HORIZON, LAGS, NUMERIC, TARGET, _discounts, add_features, build_panel
 
 SALES_DERIVED = [c for c in NUMERIC if c.startswith("lag_") or c.startswith("mean_")]
 
@@ -76,3 +76,55 @@ def test_generator_and_forecast_share_one_holiday_list():
 
     assert forecast_lib.HOLIDAYS is calendar_constants.HOLIDAYS
     assert generate_data_lib.HOLIDAYS is calendar_constants.HOLIDAYS
+
+
+def _discounts_reference(panel, promotions):
+    """The original loop: test every promotion against every row. Slow, obviously correct."""
+    out = np.zeros(len(panel))
+    dates = panel["sale_date"].values
+    for pr in promotions.itertuples():
+        mask = (
+            (panel["product_id"].values == pr.product_id)
+            & (dates >= np.datetime64(pd.Timestamp(pr.start_date)))
+            & (dates <= np.datetime64(pd.Timestamp(pr.end_date)))
+        )
+        if isinstance(pr.region, str) and pr.region:
+            mask &= panel["region"].values == pr.region
+        out[mask] = np.maximum(out[mask], pr.discount_pct)
+    return out
+
+
+def test_vectorized_discounts_match_the_loop_on_overlapping_promotions():
+    rng = np.random.default_rng(3)
+    days = pd.date_range("2026-01-01", periods=60)
+    panel = pd.DataFrame(
+        [(d, p, r) for d in days for p in ["P1", "P2", "P3"] for r in ["AMBA", "Centro", "Cuyo"]],
+        columns=["sale_date", "product_id", "region"],
+    )
+    rows = []
+    for i in range(40):
+        start = days[int(rng.integers(0, 55))]
+        rows.append({
+            "promo_id": f"PR{i}", "product_id": rng.choice(["P1", "P2", "P3", "P9"]),
+            "region": rng.choice(["AMBA", "Centro", "", None]), "start_date": start.date().isoformat(),
+            "end_date": (start + pd.Timedelta(days=int(rng.integers(0, 12)))).date().isoformat(),
+            "discount_pct": float(rng.choice([5, 10, 15, 20, 30])),
+        })
+    promotions = pd.DataFrame(rows)
+    np.testing.assert_array_equal(_discounts(panel, promotions), _discounts_reference(panel, promotions))
+
+
+def test_discounts_without_promotions_are_zero():
+    panel = pd.DataFrame({"sale_date": pd.date_range("2026-01-01", periods=3), "product_id": "P1", "region": "AMBA"})
+    promotions = pd.DataFrame(columns=["promo_id", "product_id", "region", "start_date", "end_date", "discount_pct"])
+    assert (_discounts(panel, promotions) == 0).all()
+
+
+def test_rolling_means_match_a_per_series_rolling_window(stores, products, sales, promotions):
+    panel = build_panel(sales, stores, products, promotions)
+    feats = add_features(panel)
+    shifted = panel.groupby(["store_id", "product_id"], sort=False)[TARGET].shift(HORIZON)
+    expected = shifted.groupby([panel["store_id"], panel["product_id"]]).transform(lambda s: s.rolling(28, min_periods=7).mean())
+    pd.testing.assert_series_equal(feats["mean_28_lag28"], expected, check_names=False)
+    expected7 = shifted.groupby([panel["store_id"], panel["product_id"]]).transform(lambda s: s.rolling(7, min_periods=3).mean())
+    pd.testing.assert_series_equal(feats["mean_7_lag28"], expected7, check_names=False)

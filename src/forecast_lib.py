@@ -62,19 +62,34 @@ def build_panel(sales: pd.DataFrame, stores: pd.DataFrame, products: pd.DataFram
 
 
 def _discounts(panel: pd.DataFrame, promotions: pd.DataFrame) -> np.ndarray:
-    """Planned discount for each row (promotions are known in advance, so this is a valid future feature)."""
-    out = np.zeros(len(panel))
-    dates = panel["sale_date"].values
-    for pr in promotions.itertuples():
-        mask = (
-            (panel["product_id"].values == pr.product_id)
-            & (dates >= np.datetime64(pd.Timestamp(pr.start_date)))
-            & (dates <= np.datetime64(pd.Timestamp(pr.end_date)))
-        )
-        if isinstance(pr.region, str) and pr.region:
-            mask &= panel["region"].values == pr.region
-        out[mask] = np.maximum(out[mask], pr.discount_pct)
-    return out
+    """Planned discount for each row (promotions are known in advance, so this is a valid future feature).
+
+    Each promotion is expanded to one row per day it runs; the highest discount per (product, [region,] day)
+    is then joined to the panel. Same result as testing every promotion against every panel row, without the
+    promotions x rows cost."""
+    if promotions.empty:
+        return np.zeros(len(panel))
+    start = pd.to_datetime(promotions["start_date"]).to_numpy("datetime64[D]")
+    end = pd.to_datetime(promotions["end_date"]).to_numpy("datetime64[D]")
+    days = np.clip((end - start).astype(int) + 1, 0, None)
+    owner = np.repeat(np.arange(len(promotions)), days)
+    offset = np.arange(days.sum()) - np.repeat(np.cumsum(days) - days, days)
+    region = promotions["region"].where(promotions["region"].map(lambda r: isinstance(r, str) and bool(r)), "").to_numpy()
+    expanded = pd.DataFrame({
+        "product_id": promotions["product_id"].to_numpy()[owner],
+        "region": region[owner],
+        "sale_date": (start[owner] + offset.astype("timedelta64[D]")).astype("datetime64[ns]"),
+        "promo_discount": promotions["discount_pct"].to_numpy(float)[owner],
+    })
+    keys = {"chain": ["product_id", "sale_date"], "region": ["product_id", "region", "sale_date"]}
+    best = np.zeros(len(panel))
+    for name, subset in (("chain", expanded[expanded["region"] == ""]), ("region", expanded[expanded["region"] != ""])):
+        if subset.empty:
+            continue
+        top = subset.groupby(keys[name], as_index=False)["promo_discount"].max()
+        joined = panel[keys[name]].merge(top, how="left", on=keys[name])["promo_discount"].fillna(0.0).to_numpy()
+        best = np.maximum(best, joined)
+    return best
 
 
 def add_features(panel: pd.DataFrame) -> pd.DataFrame:
@@ -82,10 +97,10 @@ def add_features(panel: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby(["store_id", "product_id"], sort=False)[TARGET]
     for lag in LAGS:
         df[f"lag_{lag}"] = g.shift(lag)
-    shifted = g.shift(HORIZON)
-    key = [df["store_id"], df["product_id"]]
-    df["mean_28_lag28"] = shifted.groupby(key).transform(lambda s: s.rolling(28, min_periods=7).mean())
-    df["mean_7_lag28"] = shifted.groupby(key).transform(lambda s: s.rolling(7, min_periods=3).mean())
+    # Built-in grouped rolling windows (no Python lambda per series); results come back in the panel's row order
+    shifted = df.assign(_shifted=g.shift(HORIZON)).groupby(["store_id", "product_id"], sort=False)["_shifted"]
+    df["mean_28_lag28"] = shifted.rolling(28, min_periods=7).mean().droplevel([0, 1]).reindex(df.index)
+    df["mean_7_lag28"] = shifted.rolling(7, min_periods=3).mean().droplevel([0, 1]).reindex(df.index)
 
     d = df["sale_date"]
     df["dow"] = d.dt.dayofweek
