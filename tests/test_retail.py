@@ -35,7 +35,13 @@ def test_generator(tmp_path):
     for folder in (a,b):
         subprocess.run([sys.executable,str(script),str(folder)],check=True)
     files=sorted(a.rglob('*.csv'))
-    assert len(files)==26
+    assert len(files)==27
+    inventory=pd.read_csv(a/'inventory/stock.csv')
+    assert inventory.stockout.any()
+    assert (inventory.loc[inventory.stockout,['closing_stock','units_sold']]==0).all().all()
+    assert (inventory[['delivery','closing_stock']]>=0).all().all()
+    previous=inventory.groupby(['store_id','product_id']).closing_stock.shift(fill_value=0)
+    assert (previous+inventory.delivery-inventory.units_sold==inventory.closing_stock).all()
     for path in files:
         assert path.read_bytes()==(b/path.relative_to(a)).read_bytes()
     for name,count in [('stores',12),('products',40),('promotions',192)]:

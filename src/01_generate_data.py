@@ -195,7 +195,8 @@ def build_sales(rng: np.random.Generator, stores, products, promos) -> pd.DataFr
     lam = rng.gamma(shape, mu / shape)
     units = rng.poisson(lam)
     # ~1% stock-out days
-    units[rng.random(units.shape) < 0.01] = 0
+    stockout = rng.random(units.shape) < 0.01
+    units[stockout] = 0
 
     dd, ss, pp = np.meshgrid(np.arange(n_d), np.arange(n_s), np.arange(n_p), indexing="ij")
     price = products["unit_price"].values[pp.ravel()]
@@ -211,6 +212,18 @@ def build_sales(rng: np.random.Generator, stores, products, promos) -> pd.DataFr
     df["net_revenue"] = (df["units_sold"] * df["unit_price"] * (1 - df["discount_pct"])).round(2)
     df["sale_date"] = pd.to_datetime(df["sale_date"]).dt.date.astype(str)
 
+    # Supply each three-day cycle up front, splitting at forced outages.
+    closing = np.zeros_like(units)
+    for day in range(n_d - 2, -1, -1):
+        if (day + 1) % 3:
+            closing[day] = np.where(stockout[day], 0, units[day+1] + closing[day+1])
+    inventory = df[["sale_date", "store_id", "product_id", "units_sold"]].copy()
+    inventory["stockout"] = stockout.ravel()
+    inventory["closing_stock"] = closing.ravel()
+    previous = np.zeros_like(units)
+    previous[1:] = closing[:-1]
+    inventory["delivery"] = (closing + units - previous).ravel()
+
     # Deliberate data quality problems for the pipeline expectations to catch
     n = len(df)
     bad = rng.choice(n, size=int(n * 0.001), replace=False)
@@ -218,7 +231,7 @@ def build_sales(rng: np.random.Generator, stores, products, promos) -> pd.DataFr
     df["store_id"] = df["store_id"].astype(object)
     df.loc[bad[:half], "store_id"] = None
     df.loc[bad[half:], "units_sold"] = -df.loc[bad[half:], "units_sold"].clip(lower=1)
-    return df
+    return df, inventory
 
 
 # COMMAND ----------
@@ -233,7 +246,7 @@ def main():
     rng = np.random.default_rng(SEED)
     stores, products = build_dimensions(rng)
     promos = build_promotions(rng, products, stores)
-    sales = build_sales(rng, stores, products, promos)
+    sales, inventory = build_sales(rng, stores, products, promos)
 
     write_csv(stores, f"{out}/stores/stores.csv")
     write_csv(products.drop(columns=["base_daily_units"]), f"{out}/products/products.csv")
@@ -242,6 +255,7 @@ def main():
     months = sorted(sales["sale_date"].str[:7].unique())
     if MONTHS_TO_WRITE:
         months = months[:MONTHS_TO_WRITE]
+    write_csv(inventory[inventory.sale_date.str[:7].isin(months)], f"{out}/inventory/stock.csv")
     for m in months:
         write_csv(sales[sales["sale_date"].str.startswith(m)], f"{out}/sales/sales_{m.replace('-', '_')}.csv")
 

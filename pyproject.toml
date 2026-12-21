@@ -12,3 +12,6 @@ large_file_skip_byte_limit = 0
 
 [tool.ruff]
 builtins = ['spark', 'dbutils', 'display']
+
+[tool.sqlfluff.indentation]
+tab_space_size = 2

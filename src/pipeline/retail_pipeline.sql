@@ -37,7 +37,7 @@ AS SELECT
   net_revenue,
   source_file,
   ingested_at
-FROM STREAM(bronze_sales);
+FROM STREAM (bronze_sales);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_store
 COMMENT 'Stores: location, region, format and size'
@@ -77,6 +77,7 @@ FROM read_files('/Volumes/workspace/retail_demo/raw/promotions/', format => 'csv
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_daily_sales
 COMMENT 'One row per day, store and product with revenue, cost and gross margin in USD. Main table for dashboards and Genie'
+WITH ROW FILTER workspace.retail_demo.region_allowed ON (region)
 AS SELECT
   s.sale_date,
   s.store_id,
@@ -119,3 +120,10 @@ JOIN base b ON s.store_id = b.store_id AND s.product_id = b.product_id
 JOIN dim_product p ON s.product_id = p.product_id
 WHERE s.discount_pct > 0
 GROUP BY p.category, p.product_name, s.discount_pct;
+
+
+CREATE OR REFRESH MATERIALIZED VIEW silver_inventory AS
+SELECT * FROM read_files(
+  '/Volumes/workspace/retail_demo/raw/inventory/', format => 'csv',
+  header => true, schema => 'sale_date DATE, store_id STRING, product_id STRING, units_sold INT, stockout BOOLEAN, closing_stock INT, delivery INT'
+);

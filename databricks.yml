@@ -9,7 +9,39 @@
 bundle:
   name: retail-demo
 
+variables:
+  catalog:
+    default: workspace
+  schema:
+    default: retail_demo
+  warehouse_id:
+    description: SQL warehouse for dashboard and stock alerts
+
 resources:
+  alerts:
+    low_cover:
+      display_name: Retail inventory below three days
+      warehouse_id: ${var.warehouse_id}
+      query_text: SELECT COUNT(*) AS affected FROM ${var.catalog}.${var.schema}.gold_stock_cover WHERE cover_days < 3
+      evaluation:
+        source:
+          name: affected
+        comparison_operator: GREATER_THAN
+        threshold:
+          value:
+            double_value: 0
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: America/Argentina/Cordoba
+        pause_status: PAUSED
+  dashboards:
+    retail_overview:
+      display_name: Retail sales and demand
+      file_path: ./src/dashboards/retail.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+      embed_credentials: false
   pipelines:
     retail_pipeline:
       name: retail-demo-pipeline

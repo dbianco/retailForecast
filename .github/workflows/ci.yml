@@ -33,6 +33,7 @@ jobs:
       - uses: databricks/setup-cli@main
       - name: Validate without deploying
         env:
+          BUNDLE_VAR_warehouse_id: ${{ vars.RETAIL_WAREHOUSE_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |

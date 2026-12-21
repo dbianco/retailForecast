@@ -26,9 +26,11 @@ FROM STREAM read_files(
 
 CREATE OR REFRESH MATERIALIZED VIEW bronze_odoo_ids AS
 SELECT model, ids, CAST(captured AS TIMESTAMP) AS captured
-FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/ids/',
-                format => 'json', schema => 'model STRING, ids ARRAY<BIGINT>, captured STRING',
-                mode => 'FAILFAST');
+FROM read_files(
+  '/Volumes/workspace/retail_demo/raw/odoo/ids/',
+  format => 'json', schema => 'model STRING, ids ARRAY<BIGINT>, captured STRING',
+  mode => 'FAILFAST'
+);
 
 CREATE OR REFRESH MATERIALIZED VIEW deleted_crm_records AS
 WITH seen AS (
@@ -42,8 +44,9 @@ WITH seen AS (
   FROM seen s JOIN bronze_odoo_ids b ON s.model = b.model AND b.captured >= s.first_seen
   WHERE b.ids IS NOT NULL
 )
-SELECT model, record_id, MIN(CASE WHEN NOT present THEN captured END) AS detected_at,
-       NOT max_by(present, captured) AS currently_deleted
+SELECT
+  model, record_id, MIN(CASE WHEN NOT present THEN captured END) AS detected_at,
+  NOT max_by(present, captured) AS currently_deleted
 FROM observations GROUP BY model, record_id HAVING count_if(NOT present) > 0;
 
 -- ============ SILVER: current version, typed ============
@@ -73,7 +76,8 @@ AS SELECT
   CAST(date_closed AS TIMESTAMP) AS closed_at,
   CAST(write_date AS TIMESTAMP) AS odoo_write_date
 FROM bronze_odoo_crm_lead AS raw
-  WHERE NOT EXISTS (
+WHERE
+  NOT EXISTS (
     SELECT 1 FROM deleted_crm_records AS gone
     WHERE gone.model = 'crm.lead' AND gone.record_id = raw.id AND gone.currently_deleted
   )
@@ -94,21 +98,27 @@ AS SELECT id AS industry_id, name AS industry
 FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/res_partner_category/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
-CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer
+CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer (
+  customer_id BIGINT, customer_name STRING, city STRING,
+  email STRING MASK workspace.retail_demo.email_mask,
+  country STRING, industry STRING, active BOOLEAN
+)
 COMMENT 'Business customers from Odoo (companies), current version, with industry'
 AS WITH latest AS (
   SELECT *
   FROM bronze_odoo_res_partner AS raw
-  WHERE NOT EXISTS (
-    SELECT 1 FROM deleted_crm_records AS gone
-    WHERE gone.model = 'res.partner' AND gone.record_id = raw.id AND gone.currently_deleted
-  )
+  WHERE
+    NOT EXISTS (
+      SELECT 1 FROM deleted_crm_records AS gone
+      WHERE gone.model = 'res.partner' AND gone.record_id = raw.id AND gone.currently_deleted
+    )
   QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1
 )
 SELECT
   l.id AS customer_id,
   l.name AS customer_name,
   l.city,
+  l.email,
   l.country_id_name AS country,
   i.industry,
   l.active
@@ -119,8 +129,10 @@ LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1)
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_crm_opportunities
 COMMENT 'B2B opportunities from Odoo CRM with customer industry and the store and region that serve them. Amounts are expected monthly contract values in USD'
+WITH ROW FILTER workspace.retail_demo.region_allowed ON (region)
 AS WITH opportunity_store AS (
-  SELECT x.opportunity_id, MIN(t.store_id) AS store_id,
+  SELECT
+    x.opportunity_id, MIN(t.store_id) AS store_id,
     MAX(CASE WHEN t.tag_name LIKE 'Category: %' THEN substring(t.tag_name, 11) END) AS contract_category
   FROM (SELECT opportunity_id, explode(tag_ids) AS tag_id FROM silver_crm_opportunities) x
   JOIN dim_crm_tag t ON t.tag_id = x.tag_id
@@ -157,6 +169,7 @@ WHERE o.type = 'opportunity';
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_store_b2b_monthly
 COMMENT 'Per store and month: retail revenue from the point of sale next to B2B contracts won and lost in Odoo CRM'
+WITH ROW FILTER workspace.retail_demo.region_allowed ON (region)
 AS WITH retail AS (
   SELECT store_id, CAST(DATE_TRUNC('MONTH', sale_date) AS DATE) AS month, SUM(net_revenue) AS retail_revenue
   FROM gold_daily_sales

@@ -165,3 +165,21 @@ forecast["created_at"] = datetime.now(timezone.utc)
 spark.sql(f"COMMENT ON TABLE {fq('gold_demand_forecast')} IS "
           f"'Daily unit forecast per store and product for the next {HORIZON} days, from model {MODEL_NAME} version {version}'")
 display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecast_units"))
+
+
+# COMMAND ----------
+# Recompute after scoring so coverage never uses yesterday's forecast.
+spark.sql(f"""
+CREATE OR REPLACE TABLE {fq('gold_stock_cover')} AS
+WITH latest AS (
+  SELECT * FROM {fq('silver_inventory')}
+  QUALIFY row_number() OVER (PARTITION BY store_id, product_id ORDER BY sale_date DESC) = 1
+)
+SELECT i.store_id, i.product_id, i.sale_date, i.closing_stock,
+       try_divide(i.closing_stock, avg(f.forecast_units)) AS cover_days,
+       greatest(0, ceil(sum(f.forecast_p90) - i.closing_stock)) AS suggested_order
+FROM latest i JOIN {fq('gold_demand_forecast')} f
+  ON i.store_id = f.store_id AND i.product_id = f.product_id
+  AND datediff(f.sale_date, i.sale_date) BETWEEN 1 AND 7
+GROUP BY ALL
+""")
