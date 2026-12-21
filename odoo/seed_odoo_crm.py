@@ -89,6 +89,7 @@ def main():
         }])[0]
 
     # Store tags on opportunities, industry tags on companies, extra lost reasons
+    category_tags = {}
     store_tag = dict(zip([s["store_id"] for s in stores],
                          odoo.create("crm.tag", [{"name": f"{s['store_id']} {s['store_name']}"} for s in stores])))
     industry_tag = dict(zip(INDUSTRIES, odoo.create("res.partner.category", [{"name": i} for i in INDUSTRIES])))
@@ -131,13 +132,15 @@ def main():
         expected_close = opened + timedelta(days=int(cycle * rng.uniform(0.7, 1.1)))
         value = round(float(median_value * rng.lognormal(0, 0.45)), -1)
         category = focus if rng.random() < 0.6 else str(rng.choice(["Beverages", "Snacks", "Dairy", "Household", "Personal Care"]))
+        if category not in category_tags:
+            category_tags[category] = odoo.create("crm.tag", [{"name": "Category: " + category}])[0]
         vals = {
             "name": f"{c['name']}: {category} monthly supply",
             "type": "opportunity",
             "partner_id": c["id"],
             "team_id": teams[region],
             "user_id": users[region],
-            "tag_ids": [[6, 0, [store_tag[c["store"]["store_id"]]]]],
+            "tag_ids": [[6, 0, [store_tag[c["store"]["store_id"]], category_tags[category]]]],
             "expected_revenue": value,
             "date_open": dt(opened),
             "date_deadline": expected_close.isoformat(),

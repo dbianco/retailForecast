@@ -145,3 +145,32 @@ def accuracy_table(test: pd.DataFrame, pred_col: str = "forecast") -> pd.DataFra
             "wape": wape(grp[TARGET], grp[pred_col]), "bias": bias(grp[TARGET], grp[pred_col]),
         })
     return pd.DataFrame(rows).sort_values("wape", ascending=False).reset_index(drop=True)
+
+
+def train_bounds(history):
+    return {key: train_model(history, loss="quantile", quantile=q)
+            for key, q in [("p10", .1), ("p90", .9)]}
+
+
+def predict_bounds(models, rows, point):
+    inputs = model_input(rows)
+    low = np.maximum(0, models["p10"].predict(inputs))
+    high = models["p90"].predict(inputs)
+    return np.minimum(point, low), np.maximum(point, high)
+
+
+def contract_units(rows, contracts, products, as_of):
+    """Share each recurring contract equally across the category's SKUs."""
+    result = np.zeros(len(rows))
+    categories = products.groupby("category").unit_price.agg(["mean", "size"])
+    for c in contracts.itertuples():
+        if c.category not in categories.index or pd.isna(c.start_date):
+            continue
+        start = pd.Timestamp(c.start_date)
+        if pd.Timestamp(c.known_date) > pd.Timestamp(as_of) or pd.isna(c.known_date):
+            continue
+        match = (rows.store_id == c.store_id) & (rows.category == c.category) & (rows.sale_date >= start)
+        denom = categories.loc[c.category, "mean"] * categories.loc[c.category, "size"]
+        if denom > 0:
+            result[match.to_numpy()] += c.expected_revenue / denom / rows.loc[match, "sale_date"].dt.days_in_month.to_numpy()
+    return result

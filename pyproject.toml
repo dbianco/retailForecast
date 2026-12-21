@@ -9,3 +9,6 @@ select = ["E9", "F63", "F7", "F82"]
 dialect = "databricks"
 rules = "LT01,LT02"
 large_file_skip_byte_limit = 0
+
+[tool.ruff]
+builtins = ['spark', 'dbutils', 'display']

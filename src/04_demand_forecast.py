@@ -28,6 +28,7 @@ import pandas as pd
 from mlflow import MlflowClient
 from mlflow.models import infer_signature
 
+from forecast_lib import train_bounds, predict_bounds, contract_units
 from forecast_lib import (DEFAULT_PARAMS, HORIZON, TARGET, accuracy_table, add_features, bias, build_panel,
                           model_input, seasonal_naive, split_backtest, train_model, wape)
 
@@ -57,6 +58,9 @@ stores = spark.table(fq("dim_store")).toPandas()
 products = spark.table(fq("dim_product")).toPandas()
 promotions = spark.table(fq("dim_promotion")).toPandas()
 
+contracts = spark.table(fq("gold_crm_opportunities")).where("status = 'won'").selectExpr(
+    "store_id", "contract_category as category", "closed_date as start_date",
+    "closed_date as known_date", "expected_revenue").toPandas()
 panel = build_panel(sales, stores, products, promotions)
 features = add_features(panel)
 print(f"{len(features):,} rows; history {panel['sale_date'].min().date()} to {sales['sale_date'].max()}")
@@ -88,6 +92,10 @@ with mlflow.start_run(run_name="backtest"):
     metrics["promo_days_naive_wape"] = wape(promo[TARGET], promo["naive"])
 
     mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "cutoff": str(cutoff.date())})
+    lo, hi = predict_bounds(train_bounds(train), test, test["forecast"].to_numpy())
+    metrics["interval_coverage"] = float(test[TARGET].between(lo, hi).mean())
+    extra = contract_units(test, contracts, products, cutoff)
+    metrics["wape_with_contracts"] = wape(test[TARGET], test["forecast"] + extra)
     mlflow.log_metrics(metrics)
     accuracy = accuracy_table(test)
     mlflow.log_table(accuracy, "accuracy_by_store_product.json")
@@ -111,6 +119,13 @@ future = features[features[TARGET].isna()].copy()
 with mlflow.start_run(run_name="final") as run:
     final_model = train_model(known)
     sample = model_input(known.sample(1000, random_state=1))
+    bounds = train_bounds(known)
+    for label, estimator in bounds.items():
+        registry = MODEL_NAME + "_" + label
+        logged = mlflow.sklearn.log_model(estimator, name=label,
+            signature=infer_signature(sample, estimator.predict(sample)),
+            registered_model_name=registry, serialization_format="cloudpickle")
+        MlflowClient().set_registered_model_alias(registry, "champion", logged.registered_model_version)
     info = mlflow.sklearn.log_model(
         final_model,
         name="model",
@@ -132,7 +147,13 @@ print(f"Registered {MODEL_NAME} version {version} as @champion")
 # COMMAND ----------
 
 future["forecast_units"] = final_model.predict(model_input(future)).round(1)
-forecast = future[["sale_date", "store_id", "product_id", "category", "region", "discount_pct", "forecast_units"]].copy()
+lo, hi = predict_bounds(bounds, future, future.forecast_units.to_numpy())
+extra = contract_units(future, contracts, products, known.sale_date.max())
+future["b2b_known_units"] = extra
+future["forecast_units"] += extra
+future["forecast_p10"] = lo + extra
+future["forecast_p90"] = hi + extra
+forecast = future[["forecast_p10", "forecast_p90", "b2b_known_units", "sale_date", "store_id", "product_id", "category", "region", "discount_pct", "forecast_units"]].copy()
 forecast["sale_date"] = forecast["sale_date"].dt.date
 forecast["model_version"] = int(version)
 forecast["created_at"] = datetime.now(timezone.utc)

@@ -72,12 +72,12 @@ ORDER BY category, discount_pct;
 -- Dataset 5: actual_and_forecast_weekly
 -- Widget: line chart, x = week, y = units, color = series (actual vs forecast), filter on category
 -- ---------------------------------------------------------------------------
-SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'actual' AS series, SUM(units_sold) AS units
+SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'actual' AS series, SUM(units_sold) AS units, NULL AS p10, NULL AS p90
 FROM workspace.retail_demo.gold_daily_sales
 WHERE sale_date > (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales) - INTERVAL 12 WEEKS
 GROUP BY ALL
 UNION ALL
-SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'forecast' AS series, SUM(forecast_units) AS units
+SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'forecast' AS series, SUM(forecast_units) AS units, SUM(forecast_p10) AS p10, SUM(forecast_p90) AS p90
 FROM workspace.retail_demo.gold_demand_forecast
 GROUP BY ALL
 ORDER BY week, category, series;

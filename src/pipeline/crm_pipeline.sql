@@ -120,15 +120,17 @@ LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1)
 CREATE OR REFRESH MATERIALIZED VIEW gold_crm_opportunities
 COMMENT 'B2B opportunities from Odoo CRM with customer industry and the store and region that serve them. Amounts are expected monthly contract values in USD'
 AS WITH opportunity_store AS (
-  SELECT x.opportunity_id, MIN(t.store_id) AS store_id
+  SELECT x.opportunity_id, MIN(t.store_id) AS store_id,
+    MAX(CASE WHEN t.tag_name LIKE 'Category: %' THEN substring(t.tag_name, 11) END) AS contract_category
   FROM (SELECT opportunity_id, explode(tag_ids) AS tag_id FROM silver_crm_opportunities) x
   JOIN dim_crm_tag t ON t.tag_id = x.tag_id
-  WHERE t.store_id IS NOT NULL
+
   GROUP BY x.opportunity_id
 )
 SELECT
   o.opportunity_id,
   o.opportunity_name,
+  COALESCE(os.contract_category, NULLIF(regexp_extract(o.opportunity_name, ': (.+) monthly supply$', 1), '')) AS contract_category,
   o.customer_id,
   o.customer_name,
   c.industry,
