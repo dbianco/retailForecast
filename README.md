@@ -210,6 +210,21 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
+### First real-env dry-run — 2026-12-21
+
+- **End-to-end runtime**: 5 min 10 s on Free Edition serverless (`setup_schema` + `seed_data` + `refresh_pipeline` + `demand_forecast`), the full chain post PRs #6 (F4), #7 (bundle self-seed) and #8 (F5).
+- **F4 interval coverage**: `interval_coverage = 0.793` (target 0.75 – 0.85). Ordering invariant `0 <= forecast_p10 <= forecast_units <= forecast_p90` holds on every one of the 13 440 `gold_demand_forecast` rows.
+- **F5 additive line**: `forecast_total = forecast_units + b2b_units` holds on every row with `b2b_units >= 0`; 332 won contracts loaded (100% usable), 169 630 B2B units spread across all 12 stores (the sample seed places contracts in every store, so every `(store, product, day)` row of the forecast horizon carries a non-zero B2B slice — not a bug, see plan Decision 3).
+- **F5 backtest caveat confirmed**: `wape_retail_only_contract_stores = 0.339`, `wape_with_b2b_contract_stores = 0.689`. The sample actuals exclude contract purchases, so adding B2B to the retail baseline for contract stores makes it worse by construction (`specs/005-b2b-known-demand/plan.md` Risks).
+- **Registry aliases** (quickstart step 5): `demand_forecast@champion → v1` (`backtest_wape=0.339280`), `demand_forecast_p10@champion → v1` (`paired_point_version=1`, `quantile=0.1`), `demand_forecast_p90@champion → v1` (`paired_point_version=1`, `quantile=0.9`).
+
+Closes the deferred task from F4 (`specs/004-forecast-prediction-intervals/tasks.md` T026).
+
+**Known follow-ups surfaced by this dry-run** (not in scope for F4):
+
+- The `demand_forecast` notebook reports SUCCESS but does not set the three `@champion` aliases on a fresh workspace (version tags are set, then the promotion block silently no-ops; the aliases in this dry-run were set via the UC alias API after the fact). Likely a Free-Edition / serverless-job quirk around `MlflowClient().set_registered_model_alias` on first run. Opens a follow-up on the forecast notebook.
+- The bundle self-seeds schema, volume and sales CSVs (PR #7), but the CRM pipeline (F3 + F5) also reads `/Volumes/workspace/retail_demo/raw/odoo/<model>/` and `/Volumes/.../odoo/ids_*/`; on a fresh workspace those remain empty and the bundle run fails in `refresh_pipeline`. The dry-run worked around it by uploading `data/odoo/` and synthesising `ids_crm_lead/`, `ids_res_partner/` snapshots. Opens a follow-up on `databricks.yml` to add an Odoo-seed task mirroring the shape of `seed_data`.
+
 ## Files and next steps
 
 The code and data in this repository:
