@@ -1,0 +1,11 @@
+[tool.pytest.ini_options]
+pythonpath = ["src", "odoo"]
+testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]
+
+[tool.sqlfluff.core]
+dialect = "databricks"
+rules = "LT01,LT02"
+large_file_skip_byte_limit = 0
