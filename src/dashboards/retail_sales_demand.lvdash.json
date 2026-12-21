@@ -1,0 +1,1406 @@
+{
+  "datasets": [
+    {
+      "name": "kpis_last_30_days",
+      "displayName": "Kpis last 30 days",
+      "queryLines": [
+        "WITH bounds AS (SELECT MAX(sale_date) AS last_day FROM gold_daily_sales),\n",
+        "periods AS (\n",
+        "  SELECT\n",
+        "    CASE WHEN g.sale_date > b.last_day - INTERVAL 30 DAYS THEN 'current' ELSE 'previous' END AS period,\n",
+        "    g.net_revenue, g.units_sold, g.gross_margin\n",
+        "  FROM gold_daily_sales g CROSS JOIN bounds b\n",
+        "  WHERE g.sale_date > b.last_day - INTERVAL 60 DAYS\n",
+        ")\n",
+        "SELECT\n",
+        "  SUM(CASE WHEN period = 'current' THEN net_revenue END) AS revenue,\n",
+        "  SUM(CASE WHEN period = 'current' THEN units_sold END) AS units_sold,\n",
+        "  SUM(CASE WHEN period = 'current' THEN gross_margin END) AS gross_margin,\n",
+        "  SUM(CASE WHEN period = 'current' THEN gross_margin END) / SUM(CASE WHEN period = 'current' THEN net_revenue END) AS margin_pct,\n",
+        "  SUM(CASE WHEN period = 'current' THEN net_revenue END) / SUM(CASE WHEN period = 'previous' THEN net_revenue END) - 1 AS revenue_change_pct,\n",
+        "  SUM(CASE WHEN period = 'current' THEN units_sold END) / SUM(CASE WHEN period = 'previous' THEN units_sold END) - 1 AS units_change_pct\n",
+        "FROM periods\n"
+      ]
+    },
+    {
+      "name": "monthly_revenue_by_category",
+      "displayName": "Monthly revenue by category",
+      "queryLines": [
+        "SELECT\n",
+        "  sale_month,\n",
+        "  category,\n",
+        "  MEASURE(revenue) AS revenue,\n",
+        "  MEASURE(gross_margin) AS gross_margin\n",
+        "FROM sales_metrics\n",
+        "GROUP BY sale_month, category\n",
+        "ORDER BY sale_month, category\n"
+      ]
+    },
+    {
+      "name": "store_scorecard",
+      "displayName": "Store scorecard",
+      "queryLines": [
+        "SELECT\n",
+        "  region,\n",
+        "  store_name,\n",
+        "  store_format,\n",
+        "  MEASURE(revenue) AS revenue,\n",
+        "  MEASURE(units_sold) AS units_sold,\n",
+        "  MEASURE(margin_pct) AS margin_pct,\n",
+        "  MEASURE(promo_revenue_share) AS promo_revenue_share\n",
+        "FROM sales_metrics\n",
+        "-- Year to date, derived from the data instead of a hard-coded date\n",
+        "WHERE sale_date >= (SELECT DATE_TRUNC('YEAR', MAX(sale_date)) FROM gold_daily_sales)\n",
+        "GROUP BY region, store_name, store_format\n",
+        "ORDER BY revenue DESC\n"
+      ]
+    },
+    {
+      "name": "promo_lift_by_category",
+      "displayName": "Promo lift by category",
+      "queryLines": [
+        "SELECT\n",
+        "  category,\n",
+        "  discount_pct,\n",
+        "  SUM(promo_days) AS promo_days,\n",
+        "  ROUND(SUM(lift_pct * promo_days) / SUM(promo_days), 3) AS lift_pct\n",
+        "FROM gold_promo_lift\n",
+        "GROUP BY category, discount_pct\n",
+        "ORDER BY category, discount_pct\n"
+      ]
+    },
+    {
+      "name": "actual_and_forecast_weekly",
+      "displayName": "Actual and forecast weekly",
+      "queryLines": [
+        "SELECT\n",
+        "  DATE_TRUNC('WEEK', sale_date) AS week,\n",
+        "  category,\n",
+        "  'actual' AS series,\n",
+        "  SUM(units_sold) AS units,\n",
+        "  CAST(NULL AS DOUBLE) AS units_low,\n",
+        "  CAST(NULL AS DOUBLE) AS units_high\n",
+        "FROM gold_daily_sales\n",
+        "-- 12 whole weeks (Monday start, like DATE_TRUNC('WEEK')) ending with the week of the last sale, so the first week is not partial\n",
+        "WHERE sale_date >= DATE_TRUNC('WEEK', (SELECT MAX(sale_date) FROM gold_daily_sales)) - INTERVAL 11 WEEKS\n",
+        "GROUP BY ALL\n",
+        "UNION ALL\n",
+        "SELECT\n",
+        "  DATE_TRUNC('WEEK', sale_date) AS week,\n",
+        "  category,\n",
+        "  'forecast' AS series,\n",
+        "  SUM(forecast_units) AS units,\n",
+        "  SUM(forecast_p10) AS units_low,\n",
+        "  SUM(forecast_p90) AS units_high\n",
+        "FROM gold_demand_forecast\n",
+        "GROUP BY ALL\n",
+        "UNION ALL\n",
+        "SELECT\n",
+        "  DATE_TRUNC('WEEK', sale_date) AS week,\n",
+        "  category,\n",
+        "  'b2b contracts' AS series,\n",
+        "  SUM(b2b_units) AS units,\n",
+        "  CAST(NULL AS DOUBLE) AS units_low,\n",
+        "  CAST(NULL AS DOUBLE) AS units_high\n",
+        "FROM gold_demand_forecast\n",
+        "GROUP BY ALL\n",
+        "ORDER BY week, category, series\n"
+      ]
+    },
+    {
+      "name": "forecast_watchlist",
+      "displayName": "Forecast watchlist",
+      "queryLines": [
+        "SELECT\n",
+        "  st.store_name,\n",
+        "  p.product_name,\n",
+        "  a.category,\n",
+        "  ROUND(a.wape, 3) AS backtest_wape,\n",
+        "  ROUND(a.bias, 3) AS backtest_bias,\n",
+        "  ROUND(f.next_28d_units, 0) AS forecast_next_28_days\n",
+        "FROM forecast_accuracy a\n",
+        "JOIN dim_store st ON a.store_id = st.store_id\n",
+        "JOIN dim_product p ON a.product_id = p.product_id\n",
+        "JOIN (\n",
+        "  SELECT store_id, product_id, SUM(forecast_units) AS next_28d_units\n",
+        "  FROM gold_demand_forecast\n",
+        "  GROUP BY store_id, product_id\n",
+        ") f ON a.store_id = f.store_id AND a.product_id = f.product_id\n",
+        "WHERE a.wape IS NOT NULL AND NOT isnan(a.wape)  -- pairs with no actual units have no defined error\n",
+        "ORDER BY a.wape DESC\n",
+        "LIMIT 20\n"
+      ]
+    },
+    {
+      "name": "b2b_open_pipeline",
+      "displayName": "B2b open pipeline",
+      "queryLines": [
+        "SELECT\n",
+        "  region,\n",
+        "  stage,\n",
+        "  COUNT(*) AS open_opportunities,\n",
+        "  SUM(expected_revenue) AS pipeline_value,\n",
+        "  SUM(weighted_revenue) AS weighted_value\n",
+        "FROM gold_crm_opportunities\n",
+        "WHERE status = 'pending'\n",
+        "GROUP BY region, stage\n",
+        "ORDER BY region, stage\n"
+      ]
+    },
+    {
+      "name": "retail_vs_b2b_by_quarter",
+      "displayName": "Retail vs b2b by quarter",
+      "queryLines": [
+        "SELECT\n",
+        "  DATE_TRUNC('QUARTER', month) AS quarter,\n",
+        "  region,\n",
+        "  SUM(retail_revenue) AS retail_revenue,\n",
+        "  SUM(b2b_new_monthly_contract_value) AS b2b_new_monthly_contract_value,\n",
+        "  SUM(b2b_deals_won) AS b2b_deals_won\n",
+        "FROM gold_store_b2b_monthly\n",
+        "GROUP BY ALL\n",
+        "ORDER BY quarter, region\n"
+      ]
+    },
+    {
+      "name": "b2b_win_rate",
+      "displayName": "B2b win rate",
+      "queryLines": [
+        "SELECT\n",
+        "  industry,\n",
+        "  region,\n",
+        "  COUNT_IF(status = 'won') AS won,\n",
+        "  COUNT_IF(status = 'lost') AS lost,\n",
+        "  COUNT_IF(status = 'won') / NULLIF(COUNT_IF(status IN ('won', 'lost')), 0) AS win_rate,\n",
+        "  ROUND(AVG(CASE WHEN status = 'won' THEN days_to_close END), 0) AS avg_days_to_win\n",
+        "FROM gold_crm_opportunities\n",
+        "GROUP BY industry, region\n",
+        "ORDER BY win_rate DESC\n"
+      ]
+    },
+    {
+      "name": "b2b_lost_reasons",
+      "displayName": "B2b lost reasons",
+      "queryLines": [
+        "SELECT lost_reason, COUNT(*) AS deals, SUM(expected_revenue) AS lost_monthly_value\n",
+        "FROM gold_crm_opportunities\n",
+        "WHERE status = 'lost'\n",
+        "GROUP BY lost_reason\n",
+        "ORDER BY deals DESC\n"
+      ]
+    },
+    {
+      "name": "stock_cover",
+      "displayName": "Stock cover",
+      "queryLines": [
+        "SELECT\n",
+        "  st.store_name,\n",
+        "  p.product_name,\n",
+        "  p.category,\n",
+        "  c.stock_on_hand,\n",
+        "  c.cover_days,\n",
+        "  c.days_used,\n",
+        "  c.suggested_order_units,\n",
+        "  c.at_risk\n",
+        "FROM gold_stock_cover c\n",
+        "JOIN dim_store st ON c.store_id = st.store_id\n",
+        "JOIN dim_product p ON c.product_id = p.product_id\n",
+        "ORDER BY c.cover_days ASC NULLS LAST, st.store_name ASC, p.product_name ASC\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Overview",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "overview-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Retail overview: last 30 days vs. the previous 30"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-revenue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis_last_30_days",
+                  "fields": [
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "revenue",
+                  "displayName": "Revenue",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Revenue"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-units",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis_last_30_days",
+                  "fields": [
+                    {
+                      "name": "units_sold",
+                      "expression": "`units_sold`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "units_sold",
+                  "displayName": "Units sold",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Units sold"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 1,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-margin",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis_last_30_days",
+                  "fields": [
+                    {
+                      "name": "gross_margin",
+                      "expression": "`gross_margin`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "gross_margin",
+                  "displayName": "Gross margin",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Gross margin"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 1,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-margin-pct",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis_last_30_days",
+                  "fields": [
+                    {
+                      "name": "margin_pct",
+                      "expression": "`margin_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "margin_pct",
+                  "displayName": "Margin %",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Margin %"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 1,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-revenue-change",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis_last_30_days",
+                  "fields": [
+                    {
+                      "name": "revenue_change_pct",
+                      "expression": "`revenue_change_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "revenue_change_pct",
+                  "displayName": "Revenue change vs. previous 30 days",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Revenue change vs. previous 30 days"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 1,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-units-change",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis_last_30_days",
+                  "fields": [
+                    {
+                      "name": "units_change_pct",
+                      "expression": "`units_change_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "units_change_pct",
+                  "displayName": "Units change vs. previous 30 days",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Units change vs. previous 30 days"
+              }
+            }
+          },
+          "position": {
+            "x": 10,
+            "y": 1,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue-by-category",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "monthly_revenue_by_category",
+                  "fields": [
+                    {
+                      "name": "sale_month",
+                      "expression": "`sale_month`"
+                    },
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    },
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "sale_month",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "sale_month"
+                },
+                "y": {
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Revenue (USD)"
+                },
+                "color": {
+                  "fieldName": "category",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "category"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Monthly revenue by category"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "store-scorecard",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "store_scorecard",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "store_name",
+                      "expression": "`store_name`"
+                    },
+                    {
+                      "name": "store_format",
+                      "expression": "`store_format`"
+                    },
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    },
+                    {
+                      "name": "units_sold",
+                      "expression": "`units_sold`"
+                    },
+                    {
+                      "name": "margin_pct",
+                      "expression": "`margin_pct`"
+                    },
+                    {
+                      "name": "promo_revenue_share",
+                      "expression": "`promo_revenue_share`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "region",
+                    "displayName": "Region"
+                  },
+                  {
+                    "fieldName": "store_name",
+                    "displayName": "Store"
+                  },
+                  {
+                    "fieldName": "store_format",
+                    "displayName": "Format"
+                  },
+                  {
+                    "fieldName": "revenue",
+                    "displayName": "Revenue"
+                  },
+                  {
+                    "fieldName": "units_sold",
+                    "displayName": "Units"
+                  },
+                  {
+                    "fieldName": "margin_pct",
+                    "displayName": "Margin %"
+                  },
+                  {
+                    "fieldName": "promo_revenue_share",
+                    "displayName": "Promo revenue share"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Store scorecard (year to date)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 7,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue-by-region",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "store_scorecard",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "region",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "region"
+                },
+                "y": {
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Revenue (USD)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Revenue by region (year to date)"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 10,
+            "width": 5,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "promo-lift",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "promo_lift_by_category",
+                  "fields": [
+                    {
+                      "name": "discount_pct",
+                      "expression": "`discount_pct`"
+                    },
+                    {
+                      "name": "lift_pct",
+                      "expression": "`lift_pct`"
+                    },
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "discount_pct",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "discount_pct"
+                },
+                "y": {
+                  "fieldName": "lift_pct",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Lift %"
+                },
+                "color": {
+                  "fieldName": "category",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "category"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Promotion lift by discount",
+                "showDescription": true,
+                "description": "Compared with each store and product's average non-promo day, not adjusted for seasonality"
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "demand",
+      "displayName": "Demand and stock",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "demand-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Demand forecast (28 days) and stock cover"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "actual-vs-forecast",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "actual_and_forecast_weekly",
+                  "fields": [
+                    {
+                      "name": "week",
+                      "expression": "`week`"
+                    },
+                    {
+                      "name": "units",
+                      "expression": "`units`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "week",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "week"
+                },
+                "y": {
+                  "fieldName": "units",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Units per week"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "series"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Actual and forecast units by week",
+                "showDescription": true,
+                "description": "Weekly units summed across all categories. The b2b contracts series is known units of won contracts, shown next to the retail forecast. The p10 to p90 band (units_low, units_high) is not drawn: the standard line widget has no band."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "forecast-watchlist",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "forecast_watchlist",
+                  "fields": [
+                    {
+                      "name": "store_name",
+                      "expression": "`store_name`"
+                    },
+                    {
+                      "name": "product_name",
+                      "expression": "`product_name`"
+                    },
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "backtest_wape",
+                      "expression": "`backtest_wape`"
+                    },
+                    {
+                      "name": "backtest_bias",
+                      "expression": "`backtest_bias`"
+                    },
+                    {
+                      "name": "forecast_next_28_days",
+                      "expression": "`forecast_next_28_days`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "store_name",
+                    "displayName": "Store"
+                  },
+                  {
+                    "fieldName": "product_name",
+                    "displayName": "Product"
+                  },
+                  {
+                    "fieldName": "category",
+                    "displayName": "Category"
+                  },
+                  {
+                    "fieldName": "backtest_wape",
+                    "displayName": "Backtest WAPE"
+                  },
+                  {
+                    "fieldName": "backtest_bias",
+                    "displayName": "Backtest bias"
+                  },
+                  {
+                    "fieldName": "forecast_next_28_days",
+                    "displayName": "Forecast next 28 days"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Forecast watchlist: 20 pairs with the largest backtest error"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "stock-cover",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "stock_cover",
+                  "fields": [
+                    {
+                      "name": "store_name",
+                      "expression": "`store_name`"
+                    },
+                    {
+                      "name": "product_name",
+                      "expression": "`product_name`"
+                    },
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "stock_on_hand",
+                      "expression": "`stock_on_hand`"
+                    },
+                    {
+                      "name": "cover_days",
+                      "expression": "`cover_days`"
+                    },
+                    {
+                      "name": "days_used",
+                      "expression": "`days_used`"
+                    },
+                    {
+                      "name": "suggested_order_units",
+                      "expression": "`suggested_order_units`"
+                    },
+                    {
+                      "name": "at_risk",
+                      "expression": "`at_risk`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "store_name",
+                    "displayName": "Store"
+                  },
+                  {
+                    "fieldName": "product_name",
+                    "displayName": "Product"
+                  },
+                  {
+                    "fieldName": "category",
+                    "displayName": "Category"
+                  },
+                  {
+                    "fieldName": "stock_on_hand",
+                    "displayName": "Stock on hand"
+                  },
+                  {
+                    "fieldName": "cover_days",
+                    "displayName": "Cover (days)"
+                  },
+                  {
+                    "fieldName": "days_used",
+                    "displayName": "Days used"
+                  },
+                  {
+                    "fieldName": "suggested_order_units",
+                    "displayName": "Suggested order"
+                  },
+                  {
+                    "fieldName": "at_risk",
+                    "displayName": "At risk"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Stock cover, lowest first"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 15,
+            "width": 12,
+            "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "b2b",
+      "displayName": "B2B",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "b2b-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## B2B (Odoo CRM)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "pipeline-by-region-stage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "b2b_open_pipeline",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "weighted_value",
+                      "expression": "`weighted_value`"
+                    },
+                    {
+                      "name": "stage",
+                      "expression": "`stage`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "region",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "region"
+                },
+                "y": {
+                  "fieldName": "weighted_value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Weighted value (monthly contract value)"
+                },
+                "color": {
+                  "fieldName": "stage",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "stage"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Open pipeline, weighted value by region and stage"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "win-rate-by-industry",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "b2b_win_rate",
+                  "fields": [
+                    {
+                      "name": "industry",
+                      "expression": "`industry`"
+                    },
+                    {
+                      "name": "win_rate",
+                      "expression": "`win_rate`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "industry",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "industry"
+                },
+                "y": {
+                  "fieldName": "win_rate",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Win rate"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Win rate by industry"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 1,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "retail-vs-b2b",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "retail_vs_b2b_by_quarter",
+                  "fields": [
+                    {
+                      "name": "quarter",
+                      "expression": "`quarter`"
+                    },
+                    {
+                      "name": "retail_revenue",
+                      "expression": "`retail_revenue`"
+                    },
+                    {
+                      "name": "b2b_new_monthly_contract_value",
+                      "expression": "`b2b_new_monthly_contract_value`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "combo",
+              "encodings": {
+                "x": {
+                  "fieldName": "quarter",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "primary": {
+                    "fields": [
+                      {
+                        "fieldName": "retail_revenue",
+                        "displayName": "Retail revenue (USD)"
+                      }
+                    ]
+                  },
+                  "secondary": {
+                    "fields": [
+                      {
+                        "fieldName": "b2b_new_monthly_contract_value",
+                        "displayName": "B2B new monthly contract value (USD)"
+                      }
+                    ]
+                  }
+                },
+                "label": {
+                  "show": false
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Retail revenue vs. new B2B contract value by quarter",
+                "showDescription": true,
+                "description": "Monthly contract value is shown on its own axis and never added to retail revenue"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "lost-reasons-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "b2b_lost_reasons",
+                  "fields": [
+                    {
+                      "name": "lost_reason",
+                      "expression": "`lost_reason`"
+                    },
+                    {
+                      "name": "deals",
+                      "expression": "`deals`"
+                    },
+                    {
+                      "name": "lost_monthly_value",
+                      "expression": "`lost_monthly_value`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "lost_reason",
+                    "displayName": "Lost reason"
+                  },
+                  {
+                    "fieldName": "deals",
+                    "displayName": "Deals"
+                  },
+                  {
+                    "fieldName": "lost_monthly_value",
+                    "displayName": "Lost monthly value"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Lost reasons"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "lost-reasons",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "b2b_lost_reasons",
+                  "fields": [
+                    {
+                      "name": "lost_reason",
+                      "expression": "`lost_reason`"
+                    },
+                    {
+                      "name": "deals",
+                      "expression": "`deals`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "lost_reason",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "lost_reason"
+                },
+                "y": {
+                  "fieldName": "deals",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Deals"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Lost deals by reason"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 13,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}

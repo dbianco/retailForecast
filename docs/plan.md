@@ -206,11 +206,13 @@ Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 - Document the edit loop: change in the UI, export, commit, review, deploy.
 
 **Acceptance criteria**
-- `databricks bundle deploy` to a fresh workspace creates the dashboard with all ten datasets, and it renders after the pipeline and forecast have run.
+- `databricks bundle deploy` to a fresh workspace creates the dashboard with all eleven datasets, and it renders after the pipeline and forecast have run.
 - Changing a dataset query in the JSON file and redeploying updates the published dashboard.
 - CI from F1 validates the bundle including the dashboard.
 
 **Touches.** `databricks.yml`, new `src/dashboards/`, README.
+
+**Status.** Implemented on `feature/F8-dashboard-as-code`: `src/dashboards/retail_sales_demand.lvdash.json` (eleven datasets, three pages), bundle resource `retail_dashboard` with variable `warehouse_id`, `tests/test_dashboard_definition.py`. `databricks bundle validate` passes. The dashboard was not deployed to a workspace yet. The forecast band (`units_low`, `units_high`) is not drawn: the standard line widget has no band.
 
 ---
 

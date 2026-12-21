@@ -8,6 +8,10 @@
 #   databricks bundle validate
 #   databricks bundle deploy
 #   databricks bundle run retail_daily
+#
+# The bundle also deploys and publishes the dashboard "Retail sales and demand" (`retail_dashboard`,
+# defined in src/dashboards/retail_sales_demand.lvdash.json). It reads the tables of the pipeline and the
+# forecast, so its widgets are empty until `retail_daily` has run once.
 
 bundle:
   name: retail-demo
@@ -19,8 +23,22 @@ variables:
   schema:
     description: Schema with the volume, the pipeline tables and the forecast tables
     default: retail_demo
+  warehouse_id:
+    description: SQL warehouse that runs the dashboard queries. Override with --var warehouse_id=<id>
+    lookup:
+      warehouse: "Serverless Starter Warehouse"
 
 resources:
+  dashboards:
+    retail_dashboard:
+      display_name: Retail sales and demand
+      file_path: ./src/dashboards/retail_sales_demand.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      # Unqualified table names in the dataset queries resolve against these
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+      embed_credentials: false
+
   pipelines:
     retail_pipeline:
       name: retail-demo-pipeline
