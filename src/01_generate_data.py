@@ -11,6 +11,7 @@
 # MAGIC | `products/` | 40 products in 5 categories |
 # MAGIC | `promotions/` | Promotions, including ones scheduled after the last sales date |
 # MAGIC | `sales/` | Daily units and revenue per store and product, one file per month |
+# MAGIC | `inventory/` | Daily closing stock, deliveries and stock-out flag per store and product, one file per month |
 # MAGIC
 # MAGIC The data is synthetic. It has weekly and yearly seasonality (Southern Hemisphere summer),
 # MAGIC holiday effects, promotion lift, growth and a few deliberately bad rows so the pipeline's
@@ -42,4 +43,4 @@ months = sorted(tables["sales"]["sale_date"].str[:7].unique())
 if MONTHS_TO_WRITE:
     months = months[:MONTHS_TO_WRITE]
 print(f"Wrote {len(tables['stores'])} stores, {len(tables['products'])} products, {len(tables['promotions'])} promotions, "
-      f"{len(tables['sales']):,} sales rows in {len(months)} monthly files to {out}")
+      f"{len(tables['sales']):,} sales rows and {len(tables['inventory']):,} inventory rows in {len(months)} monthly files each to {out}")

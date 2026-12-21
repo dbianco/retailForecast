@@ -191,3 +191,21 @@ FROM workspace.retail_demo.gold_crm_opportunities
 WHERE status = 'lost'
 GROUP BY lost_reason
 ORDER BY deals DESC;
+
+-- ---------------------------------------------------------------------------
+-- Dataset 11: stock_cover
+-- Widget: table, lowest cover first (cover_days NULL = no forecast demand, listed last). Highlight rows where at_risk is true
+-- ---------------------------------------------------------------------------
+SELECT
+  st.store_name,
+  p.product_name,
+  p.category,
+  c.stock_on_hand,
+  c.cover_days,
+  c.days_used,
+  c.suggested_order_units,
+  c.at_risk
+FROM workspace.retail_demo.gold_stock_cover c
+JOIN workspace.retail_demo.dim_store st ON c.store_id = st.store_id
+JOIN workspace.retail_demo.dim_product p ON c.product_id = p.product_id
+ORDER BY c.cover_days ASC NULLS LAST, st.store_name ASC, p.product_name ASC;

@@ -12,6 +12,7 @@ Add these objects (all in `workspace.retail_demo`):
 | `gold_daily_sales` | Detail per day, store and product |
 | `gold_promo_lift` | Promotion effect by product and discount |
 | `gold_demand_forecast` | Next 28 days of forecast units per store and product, with a low (`forecast_p10`) and high (`forecast_p90`) estimate |
+| `gold_stock_cover` | Per store and product at the latest inventory date: stock, days of cover against the 7-day retail forecast, suggested order and an at-risk flag |
 | `gold_b2b_known_units` | Known daily units from won B2B contracts per store, category and day (next 28 days and the 28 backtest days) |
 | `gold_b2b_contracts` | Won, active B2B contracts with store, category, monthly value, start date and whether they are usable |
 | `gold_b2b_quality` | Contracts per data-quality reason (for example no_category, no_price, start_date_fallback) |
@@ -38,6 +39,7 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
   say they are the 10th and 90th percentile. A weekly sum of the daily bounds is wider than the true weekly range.
   interval_coverage in forecast_accuracy is the share of backtest days inside the range (about 0.8 is well calibrated);
   mean_interval_width shows how wide the range is per product.
+- gold_stock_cover.cover_days is stock divided by the average daily retail forecast (no B2B units). at_risk means cover below the threshold. A NULL cover_days means the forecast is zero, not a risk.
 - b2b_units in gold_demand_forecast is the known daily demand of won B2B contracts, kept apart from the retail forecast.
   forecast_total = forecast_units + b2b_units. forecast_units, forecast_p10 and forecast_p90 are retail only, so the range
   does not include b2b_units. For "how much will we need" questions use forecast_total and say how much is B2B.
@@ -62,6 +64,7 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
 - What is the open B2B pipeline by region, and how much of it is in the Proposition stage?
 - Which industries have the best B2B win rate, and why do we lose deals?
 - Which stores won the most B2B contract value this year compared with their retail revenue?
+- Which store and product pairs have less than 3 days of stock cover, and how much should we order?
 
 ## Trusted SQL example (add under "SQL queries")
 

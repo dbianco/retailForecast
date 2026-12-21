@@ -167,6 +167,8 @@ Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 
 **Touches.** `src/01_generate_data.py`, `src/pipeline/retail_pipeline.sql`, new dashboard dataset, README data model.
 
+**Status.** Implemented on `feature/F6-inventory-stock-cover`: `inventory/` CSVs, `silver_inventory`, views `replenishment_params` and `gold_stock_cover` built by the job task `stock_cover`, alert query `src/05b_low_cover_alert.sql`, dashboard dataset 11. Not yet run in a workspace; whether a scheduled SQL alert works on Free Edition is unconfirmed.
+
 ---
 
 ## F7. Region-based access with Unity Catalog row filters
