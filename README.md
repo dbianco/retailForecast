@@ -171,8 +171,8 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 1. Sign up for [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and open the workspace.
 2. Add this repository as a Git folder, or import its files. Keep `forecast_lib.py` next to the forecast notebook.
-3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`.
-4. Run `src/01_generate_data.py`: writes about 13 MB of sales CSV files into the volume.
+3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`. Skip if you plan to use the bundle in step 13 — the `setup_schema` task runs this notebook idempotently.
+4. Run `src/01_generate_data.py`: writes about 13 MB of sales CSV files into the volume. Skip if you plan to use the bundle in step 13 — the `seed_data` task runs this notebook idempotently.
 
 **Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`)
 
@@ -187,7 +187,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
 11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
 12. Create the Genie space following `genie/genie_space_setup.md`.
-13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `seed_data` → `refresh_pipeline` → `demand_forecast`. On a fresh workspace this replaces steps 3, 4, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
