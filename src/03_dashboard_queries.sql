@@ -71,15 +71,30 @@ ORDER BY category, discount_pct;
 
 -- ---------------------------------------------------------------------------
 -- Dataset 5: actual_and_forecast_weekly
--- Widget: line chart, x = week, y = units, color = series (actual vs forecast), filter on category
+-- Widget: line chart, x = week, y = units, color = series (actual vs forecast), filter on category.
+-- units_low and units_high draw the band around the forecast line (NULL for actual).
+-- They are weekly sums of the daily 10th and 90th percentiles, so the band is wider than
+-- the true 80% range of the weekly total (conservative).
 -- ---------------------------------------------------------------------------
-SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'actual' AS series, SUM(units_sold) AS units
+SELECT
+  DATE_TRUNC('WEEK', sale_date) AS week,
+  category,
+  'actual' AS series,
+  SUM(units_sold) AS units,
+  CAST(NULL AS DOUBLE) AS units_low,
+  CAST(NULL AS DOUBLE) AS units_high
 FROM workspace.retail_demo.gold_daily_sales
 -- 12 whole weeks (Monday start, like DATE_TRUNC('WEEK')) ending with the week of the last sale, so the first week is not partial
 WHERE sale_date >= DATE_TRUNC('WEEK', (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales)) - INTERVAL 11 WEEKS
 GROUP BY ALL
 UNION ALL
-SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'forecast' AS series, SUM(forecast_units) AS units
+SELECT
+  DATE_TRUNC('WEEK', sale_date) AS week,
+  category,
+  'forecast' AS series,
+  SUM(forecast_units) AS units,
+  SUM(forecast_p10) AS units_low,
+  SUM(forecast_p90) AS units_high
 FROM workspace.retail_demo.gold_demand_forecast
 GROUP BY ALL
 ORDER BY week, category, series;

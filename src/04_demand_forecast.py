@@ -6,8 +6,9 @@
 # MAGIC
 # MAGIC 1. Reads the clean tables the pipeline produced (`silver_sales`, `dim_store`, `dim_product`, `dim_promotion`).
 # MAGIC 2. **Backtest**: trains on all history except the last 28 days, forecasts those days and compares with a seasonal-naive baseline. Metrics go to MLflow and the per store/product error to the `forecast_accuracy` table.
-# MAGIC 3. **Final model**: retrains on all history and registers it in Unity Catalog as `demand_forecast`. The new version gets the alias `champion` only if its backtest WAPE is not worse than the current champion's (within a small tolerance), and only after the tables below are written.
-# MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast` (latest run only) with the champion model, ready for the dashboard and Genie, and appends the same rows with their `run_id` and `created_at` to `gold_demand_forecast_history`.
+# MAGIC    Two more models (10th and 90th percentile, quantile loss) give a low and a high estimate; the backtest records how often actuals fall inside that range (`interval_coverage`, target 75% to 85%).
+# MAGIC 3. **Final models**: retrains three models on all history (expected value, 10th and 90th percentile) and registers them in Unity Catalog as `demand_forecast`, `demand_forecast_p10` and `demand_forecast_p90`. The new versions get the alias `champion` together, only if the point model's backtest WAPE is not worse than the current champion's (within a small tolerance), and only after the tables below are written.
+# MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast` (latest run only) with the champion models, including `forecast_p10` and `forecast_p90` (always `0 <= p10 <= forecast_units <= p90`), ready for the dashboard and Genie, and appends the same rows with their `run_id` and `created_at` to `gold_demand_forecast_history`.
 # MAGIC
 # MAGIC Feature and model code lives in `forecast_lib.py` next to this notebook.
 
@@ -30,12 +31,15 @@ from mlflow.models import infer_signature
 from forecast_lib import (
     DEFAULT_PARAMS,
     HORIZON,
+    QUANTILES,
     TARGET,
     accuracy_table,
     add_features,
     bias,
     build_panel,
+    enforce_interval,
     finite_metrics,
+    interval_coverage,
     model_input,
     seasonal_naive,
     should_promote,
@@ -55,6 +59,8 @@ def fq(table: str) -> str:
 
 
 MODEL_NAME = fq("demand_forecast")
+QUANTILE_MODEL_NAMES = {q: fq(f"demand_forecast_p{round(q * 100)}") for q in QUANTILES}
+P10_NAME, P90_NAME = (QUANTILE_MODEL_NAMES[q] for q in QUANTILES)
 user = spark.sql("SELECT current_user()").first()[0]
 mlflow.set_experiment(f"/Users/{user}/retail-demand-forecast")
 mlflow.set_registry_uri("databricks-uc")
@@ -87,6 +93,10 @@ with mlflow.start_run(run_name="backtest"):
     test = test.copy()
     test["forecast"] = model.predict(model_input(test))
     test["naive"] = seasonal_naive(test)
+    low_model = train_model(train, quantile=QUANTILES[0])
+    high_model = train_model(train, quantile=QUANTILES[1])
+    test["p10"], test["p90"] = enforce_interval(
+        test["forecast"], low_model.predict(model_input(test)), high_model.predict(model_input(test)))
 
     metrics = {
         "wape": wape(test[TARGET], test["forecast"]),
@@ -100,12 +110,22 @@ with mlflow.start_run(run_name="backtest"):
     metrics["promo_days_wape"] = wape(promo[TARGET], promo["forecast"])
     metrics["promo_days_naive_wape"] = wape(promo[TARGET], promo["naive"])
 
-    mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "cutoff": str(cutoff.date())})
+    metrics["interval_coverage"] = interval_coverage(test[TARGET], test["p10"], test["p90"])
+    metrics["interval_width_mean"] = float((test["p90"] - test["p10"]).mean())
+    with_sales = test[test[TARGET] > 0]
+    coverage_with_sales = interval_coverage(with_sales[TARGET], with_sales["p10"], with_sales["p90"])  # diagnostic: zeros are easy to cover
+
+    mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "cutoff": str(cutoff.date()),
+                       "quantiles": ",".join(str(q) for q in QUANTILES)})
     mlflow.log_metrics(finite_metrics(metrics))  # undefined (NaN) metrics are skipped, not logged
-    accuracy = accuracy_table(test)
+    accuracy = accuracy_table(test, p10_col="p10", p90_col="p90")
     mlflow.log_table(accuracy, "accuracy_by_store_product.json")
 
 print({k: round(v, 3) for k, v in metrics.items()})
+print(f"Interval coverage on rows with actual > 0: {coverage_with_sales:.3f}")
+if not 0.75 <= metrics["interval_coverage"] <= 0.85:
+    print(f"WARNING: interval coverage {metrics['interval_coverage']:.3f} is outside the 0.75 to 0.85 target; "
+          "tune the quantile models in forecast_lib.py")
 
 (spark.createDataFrame(accuracy)
     .write.mode("overwrite").option("overwriteSchema", "true")
@@ -114,7 +134,8 @@ display(accuracy.head(10))
 
 # COMMAND ----------
 
-# MAGIC %md ## 3. Final model on all history, registered in Unity Catalog
+# MAGIC %md ## 3. Final models on all history, registered in Unity Catalog
+# MAGIC Three models: expected value (`demand_forecast`) and the 10th and 90th percentile (`demand_forecast_p10`, `demand_forecast_p90`). They are promoted together.
 
 # COMMAND ----------
 
@@ -134,6 +155,19 @@ with mlflow.start_run(run_name="final") as run:
     )
     mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "trained_through": str(known["sale_date"].max().date())})
 
+    quantile_models, quantile_versions = {}, {}
+    for q, name in QUANTILE_MODEL_NAMES.items():
+        quantile_models[q] = train_model(known, quantile=q)
+        q_info = mlflow.sklearn.log_model(
+            quantile_models[q],
+            name=f"model_p{round(q * 100)}",
+            signature=infer_signature(sample, quantile_models[q].predict(sample)),
+            input_example=sample.head(5),
+            registered_model_name=name,
+            serialization_format="cloudpickle",
+        )
+        quantile_versions[q] = q_info.registered_model_version
+
 version = info.registered_model_version
 client = MlflowClient()
 # The champion's own backtest WAPE is stored as a model version tag when it is promoted (see section 4).
@@ -146,9 +180,31 @@ champion_wape = float(champion.tags["backtest_wape"]) if champion is not None an
 promote = should_promote(metrics["wape"], champion_wape)
 print(f"Registered {MODEL_NAME} version {version}: backtest WAPE {metrics['wape']:.4f} vs champion {champion_wape} -> "
       f"{'promote' if promote else 'keep current champion'}")
-# Score with the model that will be champion, so the table never comes from a rejected candidate
-scoring_model = final_model if promote else mlflow.sklearn.load_model(f"models:/{MODEL_NAME}@champion")
-scoring_version = version if promote else champion.version
+for q, name in QUANTILE_MODEL_NAMES.items():
+    client.set_model_version_tag(name, quantile_versions[q], "quantile", str(q))
+    client.set_model_version_tag(name, quantile_versions[q], "paired_point_version", str(version))
+
+def load_champion(name):
+    """The champion model of a registered name, or None when it has no champion yet."""
+    try:
+        return mlflow.sklearn.load_model(f"models:/{name}@champion")
+    except mlflow.exceptions.MlflowException:
+        return None
+
+# Score with the models that will be champion, so the table never comes from a rejected candidate
+if promote:
+    scoring_model, scoring_low, scoring_high = final_model, quantile_models[QUANTILES[0]], quantile_models[QUANTILES[1]]
+    scoring_version = version
+else:
+    scoring_model = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}@champion")
+    scoring_low, scoring_high = load_champion(P10_NAME), load_champion(P90_NAME)
+    scoring_version = champion.version
+    if scoring_low is None or scoring_high is None:
+        # The champion predates the quantile models (first run after F4): no range to keep, so the whole trio is promoted
+        print("No quantile champion yet: promoting the new trio so the forecast has ranges")
+        promote = True
+        scoring_model, scoring_low, scoring_high = final_model, quantile_models[QUANTILES[0]], quantile_models[QUANTILES[1]]
+        scoring_version = version
 
 # COMMAND ----------
 
@@ -156,8 +212,12 @@ scoring_version = version if promote else champion.version
 
 # COMMAND ----------
 
-future["forecast_units"] = scoring_model.predict(model_input(future)).round(1)
-forecast = future[["sale_date", "store_id", "product_id", "category", "region", "discount_pct", "forecast_units"]].copy()
+future_input = model_input(future)
+future["forecast_units"] = scoring_model.predict(future_input).round(1)
+future["forecast_p10"], future["forecast_p90"] = enforce_interval(
+    future["forecast_units"], scoring_low.predict(future_input), scoring_high.predict(future_input))
+forecast = future[["sale_date", "store_id", "product_id", "category", "region", "discount_pct",
+                   "forecast_units", "forecast_p10", "forecast_p90"]].copy()
 forecast["sale_date"] = forecast["sale_date"].dt.date
 forecast["model_version"] = int(scoring_version)
 forecast["created_at"] = datetime.now(timezone.utc)
@@ -178,13 +238,15 @@ display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecas
 
 # COMMAND ----------
 
-# MAGIC %md ## 5. Promote the candidate
-# MAGIC The alias moves last, after `forecast_accuracy` and `gold_demand_forecast` are written, so a failed run never leaves a new champion without its tables.
+# MAGIC %md ## 5. Promote the candidates
+# MAGIC The three aliases move together, last, after `forecast_accuracy` and `gold_demand_forecast` are written, so a failed run never leaves a new champion without its tables.
 
 # COMMAND ----------
 
 if promote:
     client.set_registered_model_alias(MODEL_NAME, "champion", version)
-    print(f"{MODEL_NAME} version {version} is now @champion")
+    for q, name in QUANTILE_MODEL_NAMES.items():
+        client.set_registered_model_alias(name, "champion", quantile_versions[q])
+    print(f"{MODEL_NAME} version {version} and its p10/p90 models are now @champion")
 else:
     print(f"{MODEL_NAME} version {version} registered but not promoted; @champion stays on version {scoring_version}")

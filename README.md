@@ -119,7 +119,7 @@ Business users get two ways in: a published AI/BI dashboard for the regular view
 | Monthly revenue by category | Line chart, January 2025 onward: summer and December peaks per category |
 | Store scorecard | Revenue, units, margin % and promotion share per store, plus revenue by region |
 | Promotion lift | Extra units per discount level and category. In this data, a 30% discount lifts Snacks by about 130% but Dairy by about 55% |
-| Actual vs. forecast | Last 12 weeks of actual units and the next 4 weeks of forecast, by category |
+| Actual vs. forecast | Last 12 weeks of actual units and the next 4 weeks of forecast, by category. The forecast line has a band between `units_low` and `units_high` (weekly sums of the daily 10th and 90th percentiles, so conservative). Configure the band in the workspace dashboard by hand |
 | Forecast watchlist | The 20 store–product pairs with the largest backtest error |
 
 The B2B page uses the Odoo CRM tables:
@@ -135,7 +135,7 @@ The B2B page uses the Odoo CRM tables:
 
 ## Demand forecast
 
-A single gradient-boosting model forecasts daily units for all 480 store–product pairs, 28 days ahead. In the backtest it cuts the error by 13% against a seasonal-naive baseline, and by 29% on promotion days.
+A single gradient-boosting model forecasts daily units for all 480 store–product pairs, 28 days ahead. Two companion models give a low and a high estimate (see Prediction intervals below). In the backtest it cuts the error by 13% against a seasonal-naive baseline, and by 29% on promotion days.
 
 **Features.** Every sales-based feature looks back at least 28 days, so the same model scores any day in the next four weeks without feeding its own forecasts back in.
 
@@ -157,7 +157,11 @@ A single gradient-boosting model forecasts daily units for all 480 store–produ
 
 Daily error stays high because the synthetic sales carry deliberate day-to-day noise. Weekly totals, the level at which replenishment is usually planned, are accurate to about 14%. Error per store–product ranges from 0.21 to 0.63 and is saved to `forecast_accuracy`, which feeds the dashboard's watchlist.
 
-**MLflow and Unity Catalog.** The notebook `src/04_demand_forecast.py` logs the backtest parameters, metrics and per-pair error table to the MLflow experiment `retail-demand-forecast`. It then retrains on all history and registers the model as `workspace.retail_demo.demand_forecast` with the alias `champion`. Finally it writes the next 28 days (1–28 December 2026) to `gold_demand_forecast`. The forecast shows the pre-Christmas week as the peak, about 47% above the first week of December.
+**MLflow and Unity Catalog.** The notebook `src/04_demand_forecast.py` logs the backtest parameters, metrics and per-pair error table to the MLflow experiment `retail-demand-forecast`. It then retrains on all history and registers the model as `workspace.retail_demo.demand_forecast` with the alias `champion`. Finally it writes the next 28 days (1–28 December 2026) to `gold_demand_forecast`, with the columns `forecast_p10` and `forecast_p90`. The forecast shows the pre-Christmas week as the peak, about 47% above the first week of December.
+
+**Prediction intervals.** `forecast_p10` and `forecast_p90` are the 10th and 90th percentile of daily units, an 80% range: about 1 day in 10 should come in below the low estimate and 1 in 10 above the high one. They come from two more `HistGradientBoostingRegressor` models with quantile loss, trained on the same features. The bounds are rounded to one decimal and clipped around the point forecast, so `0 <= forecast_p10 <= forecast_units <= forecast_p90` always holds and the point forecast never changes. In the backtest the notebook logs `interval_coverage` (share of actual days inside the range, target 75% to 85%) and `interval_width_mean`; `forecast_accuracy` has `interval_coverage` and `mean_interval_width` per store and product. Weekly sums of daily bounds are wider than the true weekly range, so the dashboard band is conservative.
+
+**Model registry.** Three Unity Catalog models, each with the alias `champion`: `demand_forecast` (expected value, unchanged), `demand_forecast_p10` and `demand_forecast_p90`. The three aliases move together, after the tables are written, gated by the point model's backtest WAPE. Each quantile version has the tags `quantile` and `paired_point_version` (the point model version it was trained with); look up the current models with `models:/<name>@champion`. Three plain scikit-learn models were chosen over one custom `pyfunc` returning three columns, so `demand_forecast@champion` stays exactly as consumers know it and every model serves with standard code. Training now fits six models per run (three in the backtest, three on all history); locally the backtest trio takes about 15 seconds. The run time in a workspace has not been measured yet.
 
 ## How to run it
 

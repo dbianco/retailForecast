@@ -11,8 +11,8 @@ Add these objects (all in `workspace.retail_demo`):
 | `sales_metrics` | Metric view with the official KPI definitions. Genie should prefer it for revenue, margin and units |
 | `gold_daily_sales` | Detail per day, store and product |
 | `gold_promo_lift` | Promotion effect by product and discount |
-| `gold_demand_forecast` | Next 28 days of forecast units per store and product |
-| `forecast_accuracy` | Backtest error per store and product |
+| `gold_demand_forecast` | Next 28 days of forecast units per store and product, with a low (`forecast_p10`) and high (`forecast_p90`) estimate |
+| `forecast_accuracy` | Backtest error per store and product, plus how often actuals fell inside the range (`interval_coverage`) and the mean range width (`mean_interval_width`) |
 | `dim_store`, `dim_product`, `dim_promotion` | Reference data, including planned promotions |
 | `gold_crm_opportunities` | B2B opportunities from Odoo CRM, with industry, store, region, stage and status |
 | `gold_store_b2b_monthly` | Per store and month: retail revenue next to B2B contracts won and lost |
@@ -30,6 +30,11 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
 - A product is "on promotion" when discount_pct > 0. Planned promotions are in dim_promotion; region NULL means all stores.
 - Forecasts are daily units in gold_demand_forecast. When asked how reliable a forecast is, use forecast_accuracy
   (wape: lower is better; bias > 0 means the model over-forecasts).
+- forecast_p10 and forecast_p90 are the 10th and 90th percentile of daily units (an 80% range): forecast_p10 <= forecast_units
+  <= forecast_p90. For "likely range" questions, sum forecast_p10 and forecast_p90 over the period next to forecast_units and
+  say they are the 10th and 90th percentile. A weekly sum of the daily bounds is wider than the true weekly range.
+  interval_coverage in forecast_accuracy is the share of backtest days inside the range (about 0.8 is well calibrated);
+  mean_interval_width shows how wide the range is per product.
 - B2B data comes from Odoo CRM. expected_revenue on an opportunity is the expected MONTHLY contract value in USD,
   not a one-off sale. status is won, lost or pending (pending = still open).
   weighted_revenue = expected_revenue x probability. Win rate = won / (won + lost), using closed_date for the period.
@@ -44,6 +49,7 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
 - Which 5 products grew the most in the last 3 months?
 - How much do 20% discounts lift sales of Snacks compared with Beverages?
 - What is the forecast for Cola 2.25L at Cordoba Shopping over the next two weeks?
+- What is the likely range for Cola 2.25L at Cordoba Shopping next week?
 - Which stores have the least reliable forecast for Dairy products?
 - Which promotions are planned for December?
 - What is the open B2B pipeline by region, and how much of it is in the Proposition stage?

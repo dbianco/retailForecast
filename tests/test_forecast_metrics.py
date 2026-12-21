@@ -88,3 +88,9 @@ def test_accuracy_table_keeps_zero_actual_series_last_with_nan():
 
 def test_finite_metrics_drops_nan():
     assert finite_metrics({"a": 0.2, "b": float("nan"), "c": 0.0}) == {"a": 0.2, "c": 0.0}
+
+
+def test_accuracy_table_without_interval_columns_keeps_existing_columns():
+    test = pd.DataFrame({"store_id": ["S1"], "product_id": ["P1"], "category": ["c"], TARGET: [4], "forecast": [5.0]})
+    out = accuracy_table(test)
+    assert list(out.columns) == ["store_id", "product_id", "category", "actual_units", "forecast_units", "wape", "bias"]
