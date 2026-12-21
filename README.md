@@ -193,7 +193,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`. Skip if you plan to use the bundle in step 13 — the `setup_schema` task runs this notebook idempotently.
 4. Run `src/01_generate_data.py`: writes about 13 MB of sales CSV files into the volume. Skip if you plan to use the bundle in step 13 — the `seed_data` task runs this notebook idempotently.
 
-**Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`)
+**Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`, or let the bundle do it — the `seed_odoo` task in step 13 copies them from the bundle workspace files on every run)
 
 5. In `odoo/`, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` and `ODOO_ADMIN_PASSWORD`, run `docker compose up -d`, then create the database and install the CRM app with `docker compose run --rm odoo odoo -d retail_crm -i crm --stop-after-init` (the database manager page is disabled and the port is bound to localhost). Open http://localhost:8069.
 6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
@@ -206,7 +206,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
 11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
 12. Create the Genie space following `genie/genie_space_setup.md`.
-13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `seed_data` → `refresh_pipeline` → `demand_forecast`. On a fresh workspace this replaces steps 3, 4, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast`. On a fresh workspace this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 

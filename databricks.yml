@@ -48,9 +48,12 @@ resources:
         pause_status: PAUSED   # unpause to run every day at 06:00
       tasks:
         # Idempotent: 00_setup.sql uses CREATE SCHEMA/VOLUME IF NOT EXISTS,
-        # and 01_generate_data.py writes deterministic CSVs by month so re-runs
-        # overwrite with identical content. A fresh workspace reaches a green
-        # retail_daily run with no manual setup.
+        # 01_generate_data.py writes deterministic CSVs by month so re-runs
+        # overwrite with identical content, and 00b_seed_odoo.py overwrites
+        # each sample file and writes stable-named id snapshots. A fresh
+        # workspace reaches a green retail_daily run with no manual upload.
+        # seed_data and seed_odoo land in disjoint volume paths, so they
+        # fan out from setup_schema in parallel; refresh_pipeline joins them.
         - task_key: setup_schema
           notebook_task:
             notebook_path: ./src/00_setup.sql
@@ -61,9 +64,18 @@ resources:
             notebook_path: ./src/01_generate_data.py
             base_parameters:
               output_dir: /Volumes/${var.catalog}/${var.schema}/raw
+        - task_key: seed_odoo
+          depends_on:
+            - task_key: setup_schema
+          notebook_task:
+            notebook_path: ./src/00b_seed_odoo.py
+            base_parameters:
+              source_dir: ${workspace.file_path}/data/odoo
+              target_dir: /Volumes/${var.catalog}/${var.schema}/raw/odoo
         - task_key: refresh_pipeline
           depends_on:
             - task_key: seed_data
+            - task_key: seed_odoo
           pipeline_task:
             pipeline_id: ${resources.pipelines.retail_pipeline.id}
         - task_key: demand_forecast
