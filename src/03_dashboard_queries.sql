@@ -1,18 +1,19 @@
 -- Datasets for the AI/BI dashboard "Retail sales and demand".
--- In the dashboard editor, open the Data tab, add one dataset per query below (Create from SQL),
--- then build the widgets listed in each header comment.
--- Catalog and schema: workspace.retail_demo
+-- The deployed definition is src/dashboards/retail_sales_demand.lvdash.json (bundle resource retail_dashboard).
+-- This file is documentation kept in sync with that file: tests/test_dashboard_definition.py fails in CI when a
+-- dataset name or query differs. Edit both together.
+-- Table names are unqualified: the bundle sets the default catalog and schema (variables catalog and schema).
 
 -- ---------------------------------------------------------------------------
 -- Dataset 1: kpis_last_30_days
--- Widgets: 4 counters (revenue, units, gross margin, margin %), each with the change vs. the previous 30 days
+-- Widgets: 6 counters (revenue, units, gross margin, margin %, revenue change and units change vs. the previous 30 days)
 -- ---------------------------------------------------------------------------
-WITH bounds AS (SELECT MAX(sale_date) AS last_day FROM workspace.retail_demo.gold_daily_sales),
+WITH bounds AS (SELECT MAX(sale_date) AS last_day FROM gold_daily_sales),
 periods AS (
   SELECT
     CASE WHEN g.sale_date > b.last_day - INTERVAL 30 DAYS THEN 'current' ELSE 'previous' END AS period,
     g.net_revenue, g.units_sold, g.gross_margin
-  FROM workspace.retail_demo.gold_daily_sales g CROSS JOIN bounds b
+  FROM gold_daily_sales g CROSS JOIN bounds b
   WHERE g.sale_date > b.last_day - INTERVAL 60 DAYS
 )
 SELECT
@@ -33,7 +34,7 @@ SELECT
   category,
   MEASURE(revenue) AS revenue,
   MEASURE(gross_margin) AS gross_margin
-FROM workspace.retail_demo.sales_metrics
+FROM sales_metrics
 GROUP BY sale_month, category
 ORDER BY sale_month, category;
 
@@ -49,9 +50,9 @@ SELECT
   MEASURE(units_sold) AS units_sold,
   MEASURE(margin_pct) AS margin_pct,
   MEASURE(promo_revenue_share) AS promo_revenue_share
-FROM workspace.retail_demo.sales_metrics
+FROM sales_metrics
 -- Year to date, derived from the data instead of a hard-coded date
-WHERE sale_date >= (SELECT DATE_TRUNC('YEAR', MAX(sale_date)) FROM workspace.retail_demo.gold_daily_sales)
+WHERE sale_date >= (SELECT DATE_TRUNC('YEAR', MAX(sale_date)) FROM gold_daily_sales)
 GROUP BY region, store_name, store_format
 ORDER BY revenue DESC;
 
@@ -65,7 +66,7 @@ SELECT
   discount_pct,
   SUM(promo_days) AS promo_days,
   ROUND(SUM(lift_pct * promo_days) / SUM(promo_days), 3) AS lift_pct
-FROM workspace.retail_demo.gold_promo_lift
+FROM gold_promo_lift
 GROUP BY category, discount_pct
 ORDER BY category, discount_pct;
 
@@ -85,9 +86,9 @@ SELECT
   SUM(units_sold) AS units,
   CAST(NULL AS DOUBLE) AS units_low,
   CAST(NULL AS DOUBLE) AS units_high
-FROM workspace.retail_demo.gold_daily_sales
+FROM gold_daily_sales
 -- 12 whole weeks (Monday start, like DATE_TRUNC('WEEK')) ending with the week of the last sale, so the first week is not partial
-WHERE sale_date >= DATE_TRUNC('WEEK', (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales)) - INTERVAL 11 WEEKS
+WHERE sale_date >= DATE_TRUNC('WEEK', (SELECT MAX(sale_date) FROM gold_daily_sales)) - INTERVAL 11 WEEKS
 GROUP BY ALL
 UNION ALL
 SELECT
@@ -97,7 +98,7 @@ SELECT
   SUM(forecast_units) AS units,
   SUM(forecast_p10) AS units_low,
   SUM(forecast_p90) AS units_high
-FROM workspace.retail_demo.gold_demand_forecast
+FROM gold_demand_forecast
 GROUP BY ALL
 UNION ALL
 SELECT
@@ -107,7 +108,7 @@ SELECT
   SUM(b2b_units) AS units,
   CAST(NULL AS DOUBLE) AS units_low,
   CAST(NULL AS DOUBLE) AS units_high
-FROM workspace.retail_demo.gold_demand_forecast
+FROM gold_demand_forecast
 GROUP BY ALL
 ORDER BY week, category, series;
 
@@ -122,12 +123,12 @@ SELECT
   ROUND(a.wape, 3) AS backtest_wape,
   ROUND(a.bias, 3) AS backtest_bias,
   ROUND(f.next_28d_units, 0) AS forecast_next_28_days
-FROM workspace.retail_demo.forecast_accuracy a
-JOIN workspace.retail_demo.dim_store st ON a.store_id = st.store_id
-JOIN workspace.retail_demo.dim_product p ON a.product_id = p.product_id
+FROM forecast_accuracy a
+JOIN dim_store st ON a.store_id = st.store_id
+JOIN dim_product p ON a.product_id = p.product_id
 JOIN (
   SELECT store_id, product_id, SUM(forecast_units) AS next_28d_units
-  FROM workspace.retail_demo.gold_demand_forecast
+  FROM gold_demand_forecast
   GROUP BY store_id, product_id
 ) f ON a.store_id = f.store_id AND a.product_id = f.product_id
 WHERE a.wape IS NOT NULL AND NOT isnan(a.wape)  -- pairs with no actual units have no defined error
@@ -148,7 +149,7 @@ SELECT
   COUNT(*) AS open_opportunities,
   SUM(expected_revenue) AS pipeline_value,
   SUM(weighted_revenue) AS weighted_value
-FROM workspace.retail_demo.gold_crm_opportunities
+FROM gold_crm_opportunities
 WHERE status = 'pending'
 GROUP BY region, stage
 ORDER BY region, stage;
@@ -163,7 +164,7 @@ SELECT
   SUM(retail_revenue) AS retail_revenue,
   SUM(b2b_new_monthly_contract_value) AS b2b_new_monthly_contract_value,
   SUM(b2b_deals_won) AS b2b_deals_won
-FROM workspace.retail_demo.gold_store_b2b_monthly
+FROM gold_store_b2b_monthly
 GROUP BY ALL
 ORDER BY quarter, region;
 
@@ -178,7 +179,7 @@ SELECT
   COUNT_IF(status = 'lost') AS lost,
   COUNT_IF(status = 'won') / NULLIF(COUNT_IF(status IN ('won', 'lost')), 0) AS win_rate,
   ROUND(AVG(CASE WHEN status = 'won' THEN days_to_close END), 0) AS avg_days_to_win
-FROM workspace.retail_demo.gold_crm_opportunities
+FROM gold_crm_opportunities
 GROUP BY industry, region
 ORDER BY win_rate DESC;
 
@@ -187,7 +188,7 @@ ORDER BY win_rate DESC;
 -- Widget: bar chart, x = lost_reason, y = deals
 -- ---------------------------------------------------------------------------
 SELECT lost_reason, COUNT(*) AS deals, SUM(expected_revenue) AS lost_monthly_value
-FROM workspace.retail_demo.gold_crm_opportunities
+FROM gold_crm_opportunities
 WHERE status = 'lost'
 GROUP BY lost_reason
 ORDER BY deals DESC;
@@ -205,7 +206,7 @@ SELECT
   c.days_used,
   c.suggested_order_units,
   c.at_risk
-FROM workspace.retail_demo.gold_stock_cover c
-JOIN workspace.retail_demo.dim_store st ON c.store_id = st.store_id
-JOIN workspace.retail_demo.dim_product p ON c.product_id = p.product_id
+FROM gold_stock_cover c
+JOIN dim_store st ON c.store_id = st.store_id
+JOIN dim_product p ON c.product_id = p.product_id
 ORDER BY c.cover_days ASC NULLS LAST, st.store_name ASC, p.product_name ASC;

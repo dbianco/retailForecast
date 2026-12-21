@@ -125,7 +125,9 @@ Business users get two ways in: a published AI/BI dashboard for the regular view
 
 **One definition per KPI.** The metric view `sales_metrics` defines revenue, units sold, gross margin, margin %, average selling price and the share of revenue sold on promotion. These are defined once, on top of `gold_daily_sales`. Dashboards, Genie and ad hoc SQL query it with `MEASURE(revenue)`, so they cannot disagree.
 
-**Dashboard “Retail sales and demand”** (eleven datasets on three pages, in `src/03_dashboard_queries.sql`):
+**Dashboard “Retail sales and demand”** (eleven datasets on three pages: Overview, Demand and stock, B2B). It is deployed from Git: the definition is `src/dashboards/retail_sales_demand.lvdash.json`, declared as the bundle resource `retail_dashboard`. `src/03_dashboard_queries.sql` documents the same eleven queries, and a test fails when the two differ. Dataset queries use unqualified table names; the resource sets the default catalog and schema from the bundle variables `catalog` and `schema`, and the SQL warehouse comes from the variable `warehouse_id` (looked up by the name "Serverless Starter Warehouse"; override with `--var warehouse_id=<id>`). `databricks bundle deploy` creates and publishes it. The widgets are empty or show errors until `retail_daily` has run once.
+
+**Edit loop.** Change the dashboard in the workspace UI, then export it with `databricks bundle generate dashboard --resource retail_dashboard --force` (or the UI export). Put the file back to the repository format: pretty-printed with 2-space indent, unqualified table names (no `workspace.retail_demo.`), bundle variables instead of ids. Mirror any query change into `src/03_dashboard_queries.sql`, run `pytest tests/test_dashboard_definition.py`, commit, open a pull request and deploy after review. The Git version wins: the next `bundle deploy` overwrites edits made in the UI.
 
 | Widget | Shows |
 | --- | --- |
@@ -133,7 +135,7 @@ Business users get two ways in: a published AI/BI dashboard for the regular view
 | Monthly revenue by category | Line chart, January 2025 onward: summer and December peaks per category |
 | Store scorecard | Revenue, units, margin % and promotion share per store, plus revenue by region |
 | Promotion lift | Extra units per discount level and category. In this data, a 30% discount lifts Snacks by about 130% but Dairy by about 55% |
-| Actual vs. forecast | Last 12 weeks of actual units and the next 4 weeks of forecast, by category. The forecast line has a band between `units_low` and `units_high` (weekly sums of the daily 10th and 90th percentiles, so conservative). Configure the band in the workspace dashboard by hand |
+| Actual vs. forecast | Last 12 weeks of actual units and the next 4 weeks of forecast, totalled across categories. The forecast line has a band between `units_low` and `units_high` (weekly sums of the daily 10th and 90th percentiles, so conservative). The standard line widget cannot draw the band, so the dashboard shows the actual, forecast and B2B lines and the dataset keeps `units_low` and `units_high` for a custom chart |
 | Forecast watchlist | The 20 store–product pairs with the largest backtest error |
 | Stock cover | Dataset 11: every store–product pair with stock, days of cover and suggested order, lowest cover first |
 
@@ -216,7 +218,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source. Under Advanced, Configuration, add the keys `catalog` = `workspace` and `schema` = `retail_demo`: the SQL reads the volume paths from them (`/Volumes/${catalog}/${schema}/raw/`; the bundle sets them for you). Run it.
 10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
-11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
+11. Deploy the dashboard with `databricks bundle deploy` (it is part of the bundle, see "Dashboard and Genie"). It needs the tables of steps 9 and 10 to show data.
 12. Create the Genie space following `genie/genie_space_setup.md`.
 13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`. On a fresh workspace this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
 
@@ -259,7 +261,9 @@ The code and data in this repository:
 | src/pipeline/retail\_pipeline.sql | Lakeflow pipeline, sales part: bronze, silver, gold |
 | src/pipeline/crm\_pipeline.sql | Lakeflow pipeline, Odoo CRM part: bronze, silver, gold |
 | src/02\_metric\_view.sql | Notebook: metric view sales\_metrics |
-| src/03\_dashboard\_queries.sql | Eleven dashboard datasets, with the widget for each |
+| src/03\_dashboard\_queries.sql | Eleven dashboard datasets, with the widget for each (documentation; kept in sync with the JSON by a test) |
+| src/dashboards/retail\_sales\_demand.lvdash.json | The deployed dashboard definition (bundle resource `retail_dashboard`) |
+| tests/test\_dashboard\_definition.py | CI check of the dashboard file and its consistency with the query file |
 | src/05\_stock\_cover.sql, src/05b\_low\_cover\_alert.sql | Notebook: views replenishment\_params and gold\_stock_cover; the low-cover alert query |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |

@@ -15,6 +15,10 @@ pytest                                # tests, about 10 seconds (includes the Du
 databricks bundle validate            # needs `databricks auth login`
 ```
 
+`bundle-validate` also validates the dashboard resource (`src/dashboards/retail_sales_demand.lvdash.json`), and
+`tests/test_dashboard_definition.py` runs in the `test` job: it checks the file and that its datasets match
+`src/03_dashboard_queries.sql`.
+
 Configuration for all three tools is in `pyproject.toml`. CI installs only what each job needs:
 `requirements-lint.txt` for `lint`, `requirements-test.txt` for `test`.
 
