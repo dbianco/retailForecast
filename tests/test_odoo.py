@@ -44,3 +44,12 @@ def test_extract(tmp_path,monkeypatch):
     ex.run(client,args,state,Mock())
     assert json.loads(args.state.read_text())=={'crm.lead':'2025-01-01'}
     assert client.search_read.call_args.kwargs['offset']==1
+
+
+def test_snapshot(tmp_path,monkeypatch):
+    monkeypatch.setattr(ex,'MODELS',{'crm.lead':([],[])})
+    client=Mock()
+    client.call.return_value=[]
+    ex.run(client,SimpleNamespace(out=tmp_path,reconcile=True),{},None)
+    client.call.assert_called_once_with('crm.lead','search',domain=[],context={'active_test':False})
+    assert json.loads(next(tmp_path.rglob('*.jsonl')).read_text())['ids']==[]

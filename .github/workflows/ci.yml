@@ -18,7 +18,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: sqlfluff lint src
-      - run: python -m pytest -q
+      - run: python -m pytest -q --cov=odoo_client --cov=odoo_extract --cov-fail-under=80
         timeout-minutes: 1
   bundle:
     runs-on: ubuntu-latest

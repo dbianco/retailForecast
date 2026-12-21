@@ -24,6 +24,28 @@ FROM STREAM read_files(
   schemaHints => 'id BIGINT, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
 );
 
+CREATE OR REFRESH MATERIALIZED VIEW bronze_odoo_ids AS
+SELECT model, ids, CAST(captured AS TIMESTAMP) AS captured
+FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/ids/',
+                format => 'json', schema => 'model STRING, ids ARRAY<BIGINT>, captured STRING',
+                mode => 'FAILFAST');
+
+CREATE OR REFRESH MATERIALIZED VIEW deleted_crm_records AS
+WITH seen AS (
+  SELECT 'crm.lead' AS model, id, MIN(CAST(_extracted_at AS TIMESTAMP)) AS first_seen
+  FROM bronze_odoo_crm_lead GROUP BY id
+  UNION ALL
+  SELECT 'res.partner', id, MIN(CAST(_extracted_at AS TIMESTAMP))
+  FROM bronze_odoo_res_partner GROUP BY id
+), observations AS (
+  SELECT s.model, s.id AS record_id, b.captured, array_contains(b.ids, s.id) AS present
+  FROM seen s JOIN bronze_odoo_ids b ON s.model = b.model AND b.captured >= s.first_seen
+  WHERE b.ids IS NOT NULL
+)
+SELECT model, record_id, MIN(CASE WHEN NOT present THEN captured END) AS detected_at,
+       NOT max_by(present, captured) AS currently_deleted
+FROM observations GROUP BY model, record_id HAVING count_if(NOT present) > 0;
+
 -- ============ SILVER: current version, typed ============
 
 CREATE OR REFRESH MATERIALIZED VIEW silver_crm_opportunities (
@@ -50,7 +72,11 @@ AS SELECT
   CAST(date_deadline AS DATE) AS expected_close_date,
   CAST(date_closed AS TIMESTAMP) AS closed_at,
   CAST(write_date AS TIMESTAMP) AS odoo_write_date
-FROM bronze_odoo_crm_lead
+FROM bronze_odoo_crm_lead AS raw
+  WHERE NOT EXISTS (
+    SELECT 1 FROM deleted_crm_records AS gone
+    WHERE gone.model = 'crm.lead' AND gone.record_id = raw.id AND gone.currently_deleted
+  )
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_tag
@@ -72,7 +98,11 @@ CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer
 COMMENT 'Business customers from Odoo (companies), current version, with industry'
 AS WITH latest AS (
   SELECT *
-  FROM bronze_odoo_res_partner
+  FROM bronze_odoo_res_partner AS raw
+  WHERE NOT EXISTS (
+    SELECT 1 FROM deleted_crm_records AS gone
+    WHERE gone.model = 'res.partner' AND gone.record_id = raw.id AND gone.currently_deleted
+  )
   QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1
 )
 SELECT

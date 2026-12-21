@@ -87,6 +87,7 @@ def main():
     ap.add_argument("--volume", help="Unity Catalog volume path to upload to, e.g. /Volumes/workspace/retail_demo/raw")
     ap.add_argument("--state", default=str(Path(__file__).with_name("extract_state.json")))
     ap.add_argument("--full", action="store_true", help="ignore watermarks and extract everything")
+    ap.add_argument("--reconcile", action="store_true", help="weekly ID snapshots only")
     args = ap.parse_args()
 
     odoo = OdooClient()
@@ -102,6 +103,20 @@ def main():
 def run(odoo, args, state, upload):
     started = datetime.now(timezone.utc)
     stamp = started.strftime("%Y%m%dT%H%M%S%fZ")
+    if getattr(args, "reconcile", False):
+        for model, (domain, _) in MODELS.items():
+            ids = odoo.call(model, "search", domain=domain, context={"active_test": False})
+            if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+                raise ValueError("Invalid ID snapshot")
+            rel = f"odoo/ids/{model}_{stamp}.jsonl"
+            path = Path(args.out) / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(model=model, ids=ids, captured=started.isoformat())) + "\n")
+            if upload:
+                with path.open("rb") as fh:
+                    upload(f"{args.volume.rstrip('/')}/{rel}", fh, overwrite=False)
+            print(json.dumps(dict(model=model, snapshot_count=len(ids), file=rel)), file=sys.stderr)
+        return
     for model in MODELS:
         start = time.monotonic()
         log = dict(model=model, records=0, file=None, upload="skipped")
