@@ -1,0 +1,6 @@
+command: ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8000"]
+env:
+  - name: PG_DSN
+    valueFrom: planner-db
+  - name: SQL_PATH
+    valueFrom: planner-warehouse-path
