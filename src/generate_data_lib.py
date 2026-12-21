@@ -1,4 +1,4 @@
-"""Synthetic retail data generator: stores, products, promotions and daily sales.
+"""Synthetic retail data generator: stores, products, promotions, daily sales and daily inventory.
 
 Importable with no side effects (no file writes, no `dbutils`), so tests and the
 `01_generate_data` notebook share one implementation. `generate()` is the entry point.
@@ -123,6 +123,16 @@ def build_promotions(rng: np.random.Generator, products: pd.DataFrame, stores: p
 
 
 def build_sales(rng: np.random.Generator, stores, products, promos) -> pd.DataFrame:
+    """Daily sales for every date, store and product (with the deliberate bad rows injected)."""
+    return _simulate_sales(rng, stores, products, promos)[0]
+
+
+def _simulate_sales(rng: np.random.Generator, stores, products, promos):
+    """Run the sales simulation and return the sales frame, the clean units array and the stock-out mask.
+
+    `units` has shape (date, store, product) and is free of injected bad rows; `stockout` is the same shape and marks the
+    ~1% days forced to zero sales. The mask is the existing draw, so sales output does not change.
+    """
     dates = pd.date_range(START, END, freq="D")
     n_d, n_s, n_p = len(dates), len(stores), len(products)
 
@@ -166,7 +176,8 @@ def build_sales(rng: np.random.Generator, stores, products, promos) -> pd.DataFr
     lam = rng.gamma(shape, mu / shape)
     units = rng.poisson(lam)
     # ~1% stock-out days
-    units[rng.random(units.shape) < 0.01] = 0
+    stockout = rng.random(units.shape) < 0.01
+    units[stockout] = 0
 
     dd, ss, pp = np.meshgrid(np.arange(n_d), np.arange(n_s), np.arange(n_p), indexing="ij")
     price = products["unit_price"].values[pp.ravel()]
@@ -189,7 +200,67 @@ def build_sales(rng: np.random.Generator, stores, products, promos) -> pd.DataFr
     df["store_id"] = df["store_id"].astype(object)
     df.loc[bad[:half], "store_id"] = None
     df.loc[bad[half:], "units_sold"] = -df.loc[bad[half:], "units_sold"].clip(lower=1)
-    return df
+    return df, units, stockout
+
+
+DELIVERY_CYCLES = (3, 4, 5)      # days between regular deliveries, drawn once per store-product pair
+MAX_BUFFER_DAYS = 1.5            # safety buffer on each delivery, uniform(0, 1.5) days of the pair's mean units
+
+
+def build_inventory(seed: int, stores, products, units: np.ndarray, stockout: np.ndarray) -> pd.DataFrame:
+    """Daily closing stock per date, store and product, consistent with the sales simulation.
+
+    Each pair gets a delivery cycle of 3, 4 or 5 days with a random phase. Day 1 is a delivery day, and so is the day after
+    a stock-out (unless that day is a stock-out too). A delivery day brings the units sold until the next delivery plus a
+    random buffer, minus the opening stock, so stock never goes negative. A stock-out day forces closing stock and
+    deliveries to 0. Outside stock-out days: closing = previous closing + delivered - sold. Uses its own RNG stream, so the
+    sales draws are untouched.
+    """
+    rng = np.random.default_rng([seed, 1])
+    n_d, n_s, n_p = units.shape
+    u = units.reshape(n_d, n_s * n_p)
+    m = stockout.reshape(n_d, n_s * n_p)
+    n_pairs = u.shape[1]
+
+    cycle = rng.choice(DELIVERY_CYCLES, size=n_pairs)
+    phase = rng.integers(0, cycle)
+    buffer_days = rng.uniform(0, MAX_BUFFER_DAYS, size=(n_d, n_pairs))
+    buffer_units = buffer_days * u.mean(axis=0)
+
+    day = np.arange(n_d)[:, None]
+    deliver = (day - phase[None, :]) % cycle[None, :] == 0
+    deliver[0, :] = True
+    after_stockout = np.zeros_like(m)
+    after_stockout[1:] = m[:-1]
+    deliver |= after_stockout
+    deliver &= ~m                                     # a stock-out day never receives a delivery
+
+    # Units sold from each day until the day before the next delivery (backwards pass)
+    segment = np.zeros((n_d, n_pairs))
+    for t in range(n_d - 1, -1, -1):
+        segment[t] = u[t]
+        if t + 1 < n_d:
+            segment[t] += np.where(deliver[t + 1], 0.0, segment[t + 1])
+
+    closing = np.zeros((n_d, n_pairs), dtype=np.int64)
+    delivered = np.zeros((n_d, n_pairs), dtype=np.int64)
+    previous = np.zeros(n_pairs, dtype=np.int64)
+    for t in range(n_d):
+        need = np.ceil(segment[t] + buffer_units[t]).astype(np.int64) - previous
+        delivered[t] = np.where(deliver[t], np.maximum(need, 0), 0)
+        closing[t] = np.where(m[t], 0, previous + delivered[t] - u[t])
+        previous = closing[t]
+
+    dates = pd.date_range(START, END, freq="D")
+    dd, ss, pp = np.meshgrid(np.arange(n_d), np.arange(n_s), np.arange(n_p), indexing="ij")
+    return pd.DataFrame({
+        "inventory_date": dates.strftime("%Y-%m-%d").values[dd.ravel()],
+        "store_id": stores["store_id"].values[ss.ravel()],
+        "product_id": products["product_id"].values[pp.ravel()],
+        "closing_stock": closing.ravel(),
+        "units_delivered": delivered.ravel(),
+        "is_stockout": m.ravel(),
+    })
 
 
 def write_csv(df: pd.DataFrame, path: str):
@@ -201,12 +272,13 @@ def generate(out_dir: str | None = None, seed: int = SEED) -> dict[str, pd.DataF
     """Build every table with a seeded RNG, in the original order (dimensions, promotions, sales).
 
     When `out_dir` is given, also write the CSV layout the pipeline reads:
-    stores/, products/ (without base_daily_units), promotions/ and sales/sales_YYYY_MM.csv.
+    stores/, products/ (without base_daily_units), promotions/, sales/sales_YYYY_MM.csv and inventory/inventory_YYYY_MM.csv.
     """
     rng = np.random.default_rng(seed)
     stores, products = build_dimensions(rng)
     promos = build_promotions(rng, products, stores)
-    sales = build_sales(rng, stores, products, promos)
+    sales, units, stockout = _simulate_sales(rng, stores, products, promos)
+    inventory = build_inventory(seed, stores, products, units, stockout)
 
     if out_dir is not None:
         write_csv(stores, f"{out_dir}/stores/stores.csv")
@@ -218,5 +290,9 @@ def generate(out_dir: str | None = None, seed: int = SEED) -> dict[str, pd.DataF
             months = months[:MONTHS_TO_WRITE]
         for m in months:
             write_csv(sales[sales["sale_date"].str.startswith(m)], f"{out_dir}/sales/sales_{m.replace('-', '_')}.csv")
+            write_csv(
+                inventory[inventory["inventory_date"].str.startswith(m)],
+                f"{out_dir}/inventory/inventory_{m.replace('-', '_')}.csv",
+            )
 
-    return {"stores": stores, "products": products, "promotions": promos, "sales": sales}
+    return {"stores": stores, "products": products, "promotions": promos, "sales": sales, "inventory": inventory}

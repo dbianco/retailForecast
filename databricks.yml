@@ -1,7 +1,7 @@
 # Declarative Automation Bundle (formerly Databricks Asset Bundle) for the retail demo.
 # One `bundle run retail_daily` takes a fresh workspace end-to-end: schema +
 # volume (`setup_schema`), synthetic CSVs (`seed_data`), Lakeflow pipeline
-# (`refresh_pipeline`) and the demand forecast (`demand_forecast`). Everything
+# (`refresh_pipeline`) and the demand forecast (`demand_forecast`) and the stock cover views (`stock_cover`). Everything
 # here can also be created by hand in the UI (see README's "How to run it").
 #
 #   databricks auth login --host https://<your-workspace-url>
@@ -41,7 +41,7 @@ resources:
   jobs:
     retail_daily:
       name: retail-demo-daily
-      description: Refresh the sales pipeline, then retrain the demand forecast and score the next 28 days
+      description: Refresh the sales pipeline, then retrain the demand forecast, score the next 28 days and build the stock cover views
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
         timezone_id: America/Argentina/Cordoba
@@ -86,6 +86,13 @@ resources:
             base_parameters:
               catalog: ${var.catalog}
               schema: ${var.schema}
+        # Creates the views replenishment_params and gold_stock_cover over silver_inventory and the forecast.
+        # Plain DDL, so it runs on serverless notebook compute without a SQL warehouse.
+        - task_key: stock_cover
+          depends_on:
+            - task_key: demand_forecast
+          notebook_task:
+            notebook_path: ./src/05_stock_cover.sql
 
 targets:
   dev:

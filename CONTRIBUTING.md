@@ -26,6 +26,8 @@ Notes:
   Avoid `--` and `;` inside SQL string literals: the harness splits statements naively.
 - `tests/fixtures/` is a small committed slice of the sample data (2 stores, 3 products, 120 days);
   `python tests/fixtures/build_fixtures.py` rebuilds it. Never edit `data/`: it holds deliberately bad rows.
+- `data/inventory/` is the committed daily inventory sample (F6), written by the same generator; regenerate it with
+  `python src/01_generate_data.py ./data` and `git status data/sales` must stay clean (sales are byte-identical for seed 42).
 - The generator lives in `src/generate_data_lib.py`; `src/01_generate_data.py` is a thin notebook wrapper.
 - sqlfluff excludes a list of style rules (see the comment in `pyproject.toml`); syntax errors still fail the job.
 

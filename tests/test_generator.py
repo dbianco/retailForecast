@@ -37,7 +37,7 @@ def test_deliberate_bad_rows_are_injected(tables):
 def test_generate_returns_all_tables_without_writing_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     result = gen.generate(None)
-    assert set(result) == {"stores", "products", "promotions", "sales"}
+    assert set(result) == {"stores", "products", "promotions", "sales", "inventory"}
     assert list(tmp_path.iterdir()) == []
 
 

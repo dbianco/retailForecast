@@ -35,6 +35,7 @@ The synthetic chain has 12 stores in 6 regions of Argentina and 40 products in 5
 | products.csv | 40 | product\_id, product\_name, category, brand, unit\_price, unit\_cost |
 | promotions.csv | 192 | promo\_id, product\_id, region (empty = chain-wide), start\_date, end\_date, discount\_pct |
 | sales\_YYYY\_MM.csv (23 files) | 335,520 | sale\_date, store\_id, product\_id, units\_sold, unit\_price, discount\_pct, net\_revenue |
+| inventory\_YYYY\_MM.csv (23 files) | 335,520 | inventory\_date, store\_id, product\_id, closing\_stock, units\_delivered, is\_stockout |
 
 The generator builds in realistic patterns so the dashboard and the model have something to find:
 
@@ -43,6 +44,7 @@ The generator builds in realistic patterns so the dashboard and the model have s
 - **Calendar**: national holidays lower traffic, and 15–24 December is a pre-Christmas peak.
 - **Growth**: 4% to 13% a year, depending on the region.
 - **Promotions**: lift depends on the discount and the category. Promotions are planned through 28 December 2026, so the forecast can use them.
+- **Inventory**: one row per day, store and product. Each pair is restocked every 3, 4 or 5 days (random phase) with a small random buffer, on day 1 and on the day after a stock-out. Stock never goes negative, and on every day that is not a stock-out `closing_stock = previous closing_stock + units_delivered - units sold`. The roughly 1% stock-out days of the sales simulation are flagged with `is_stockout`: closing stock and deliveries are 0 and units sold are 0. Inventory uses its own random stream, so the sales files for seed 42 are byte-identical to before.
 - **Bad rows on purpose**: 167 rows without a store and 168 with negative units, for the pipeline's quality rules to catch.
 
 **B2B sales in Odoo CRM.** The chain also sells monthly supply contracts to restaurants, hotels, cafes, offices, schools, gyms and caterers through six regional teams. They use the standard CRM app of Odoo 19 Community, with no custom modules. Standard features carry the link to the retail model:
@@ -108,13 +110,22 @@ In the pipeline, `bronze_odoo_id_snapshots` keeps every snapshot, `crm_latest_sn
 
 The last table is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
 
+## Stock cover and low-cover alert
+
+The pipeline lands the inventory files in `bronze_inventory` and `silver_inventory` (rows without store, product or date, or with negative stock, are dropped). The job task `stock_cover` (`src/05_stock_cover.sql`) runs after `demand_forecast`, because the forecast table is written by the notebook, and creates two views:
+
+- `replenishment_params`: the only place with the cover horizon (7 days), the supplier lead time (7 days) and the low-cover threshold (3 days).
+- `gold_stock_cover`: one row per store and product at the latest inventory date. `cover_days` is the stock divided by the average daily retail forecast over the horizon (NULL when the forecast is 0, and then the pair is not at risk). `suggested_order_units` is the lead-time demand plus a safety stock (p90 minus point forecast over the lead time), minus the stock on hand, never below 0. `at_risk` is true when the cover is below the threshold. B2B units are not included: cover uses retail `forecast_units` only.
+
+**Low-cover alert.** The query is `src/05b_low_cover_alert.sql` (rows of `gold_stock_cover` where `at_risk`, lowest cover first). To get notified, create a SQL alert on it in the SQL editor with the condition "row count greater than 0", scheduled after the daily 06:00 job. The condition itself is tested in DuckDB. Whether a scheduled alert runs on Free Edition has not been confirmed in a workspace yet; if it is not available, run the query by hand from the SQL editor (a scheduled alert needs a full workspace). The bundle does not define an alert resource.
+
 ## Dashboard and Genie
 
 Business users get two ways in: a published AI/BI dashboard for the regular view, and a Genie space for their own questions. Both read the same KPI definitions.
 
 **One definition per KPI.** The metric view `sales_metrics` defines revenue, units sold, gross margin, margin %, average selling price and the share of revenue sold on promotion. These are defined once, on top of `gold_daily_sales`. Dashboards, Genie and ad hoc SQL query it with `MEASURE(revenue)`, so they cannot disagree.
 
-**Dashboard “Retail sales and demand”** (ten datasets on three pages, in `src/03_dashboard_queries.sql`):
+**Dashboard “Retail sales and demand”** (eleven datasets on three pages, in `src/03_dashboard_queries.sql`):
 
 | Widget | Shows |
 | --- | --- |
@@ -124,6 +135,7 @@ Business users get two ways in: a published AI/BI dashboard for the regular view
 | Promotion lift | Extra units per discount level and category. In this data, a 30% discount lifts Snacks by about 130% but Dairy by about 55% |
 | Actual vs. forecast | Last 12 weeks of actual units and the next 4 weeks of forecast, by category. The forecast line has a band between `units_low` and `units_high` (weekly sums of the daily 10th and 90th percentiles, so conservative). Configure the band in the workspace dashboard by hand |
 | Forecast watchlist | The 20 store–product pairs with the largest backtest error |
+| Stock cover | Dataset 11: every store–product pair with stock, days of cover and suggested order, lowest cover first |
 
 The B2B page uses the Odoo CRM tables:
 
@@ -206,7 +218,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
 11. Build the dashboard from the ten datasets in `src/03_dashboard_queries.sql` and publish it.
 12. Create the Genie space following `genie/genie_space_setup.md`.
-13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast`. On a fresh workspace this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`. On a fresh workspace this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
@@ -247,7 +259,8 @@ The code and data in this repository:
 | src/pipeline/retail\_pipeline.sql | Lakeflow pipeline, sales part: bronze, silver, gold |
 | src/pipeline/crm\_pipeline.sql | Lakeflow pipeline, Odoo CRM part: bronze, silver, gold |
 | src/02\_metric\_view.sql | Notebook: metric view sales\_metrics |
-| src/03\_dashboard\_queries.sql | Ten dashboard datasets, with the widget for each |
+| src/03\_dashboard\_queries.sql | Eleven dashboard datasets, with the widget for each |
+| src/05\_stock\_cover.sql, src/05b\_low\_cover\_alert.sql | Notebook: views replenishment\_params and gold\_stock_cover; the low-cover alert query |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
 | src/generate\_data\_lib.py | Generator logic, imported by the notebook and the tests |
@@ -256,7 +269,7 @@ The code and data in this repository:
 | odoo/odoo\_extract.py, odoo/odoo\_client.py | Incremental extract to JSON Lines and upload to the volume |
 | genie/genie\_space\_setup.md | Genie space tables, instructions and sample questions |
 | databricks.yml | Optional bundle: pipeline with both source files and a daily job |
-| data/ | Pre-generated sales CSV files and an Odoo CRM extract |
+| data/ | Pre-generated sales and inventory CSV files and an Odoo CRM extract |
 | tests/, pyproject.toml, requirements-\*.txt | Test suite, fixtures and lint configuration |
 | .github/workflows/ci.yml | CI: lint, tests and bundle validation on every pull request |
 

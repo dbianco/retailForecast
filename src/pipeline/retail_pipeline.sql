@@ -18,6 +18,19 @@ FROM STREAM read_files(
   schemaHints => 'sale_date DATE, store_id STRING, product_id STRING, units_sold INT, unit_price DOUBLE, discount_pct DOUBLE, net_revenue DOUBLE'
 );
 
+CREATE OR REFRESH STREAMING TABLE bronze_inventory
+COMMENT 'Raw daily inventory (closing stock, deliveries, stock-out flag) as loaded from CSV files, with the source file and load time'
+AS SELECT
+  *,
+  _metadata.file_path AS source_file,
+  current_timestamp() AS ingested_at
+FROM STREAM read_files(
+  '/Volumes/${catalog}/${schema}/raw/inventory/',
+  format => 'csv',
+  header => true,
+  schemaHints => 'inventory_date DATE, store_id STRING, product_id STRING, closing_stock INT, units_delivered INT, is_stockout BOOLEAN'
+);
+
 -- ============ SILVER: validated and typed ============
 
 -- Expectations drop bad rows and record how many were dropped in the pipeline's event log.
@@ -38,6 +51,24 @@ AS SELECT
   source_file,
   ingested_at
 FROM STREAM(bronze_sales);
+
+CREATE OR REFRESH STREAMING TABLE silver_inventory (
+  CONSTRAINT store_present EXPECT (store_id IS NOT NULL) ON VIOLATION DROP ROW,
+  CONSTRAINT product_present EXPECT (product_id IS NOT NULL) ON VIOLATION DROP ROW,
+  CONSTRAINT date_present EXPECT (inventory_date IS NOT NULL) ON VIOLATION DROP ROW,
+  CONSTRAINT stock_not_negative EXPECT (closing_stock >= 0) ON VIOLATION DROP ROW
+)
+COMMENT 'Daily closing stock per store and product, validated: rows without store, product or date, or with negative stock, are dropped'
+AS SELECT
+  inventory_date,
+  store_id,
+  product_id,
+  closing_stock,
+  units_delivered,
+  is_stockout,
+  source_file,
+  ingested_at
+FROM STREAM(bronze_inventory);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_store
 COMMENT 'Stores: location, region, format and size'

@@ -1,0 +1,7 @@
+inventory_date,store_id,product_id,closing_stock,units_delivered,is_stockout
+2026-11-30,S01,P001,10,20,False
+2026-11-30,S01,P002,0,0,True
+2026-11-30,,P001,5,0,False
+2026-11-30,S01,,5,0,False
+,S01,P003,5,0,False
+2026-11-30,S02,P001,-3,0,False
