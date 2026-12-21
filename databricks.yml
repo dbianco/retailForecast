@@ -56,6 +56,20 @@ resources:
             path: ./src/pipeline/crm_pipeline.sql
 
   jobs:
+    customer_health_preview:
+      name: retail-health-preview
+      environments:
+        - environment_key: health
+          spec:
+            environment_version: "4"
+            dependencies:
+              - requests>=2.32
+      tasks:
+        - task_key: compare_tags
+          environment_key: health
+          spark_python_task:
+            python_file: ./odoo/odoo_writeback.py
+            parameters: ["--dry-run"]
     retail_daily:
       name: retail-demo-daily
       description: Refresh the sales pipeline, then retrain the demand forecast and score the next 28 days

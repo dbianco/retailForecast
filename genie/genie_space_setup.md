@@ -1,3 +1,6 @@
+## Branch additions
+Use viewer credentials. Test with a regional account, an HQ account and an account without groups before sharing. Never grant access to raw, audit or customer health data for regional Q&A. The demand forecast includes B2B units already. Do not add them twice. Summed daily bounds are not calibrated weekly percentiles. Stock cover is in days, with null for zero demand.
+
 # Genie space: "Retail sales assistant"
 
 Create it from **Genie** in the workspace sidebar, then **New**. Paste the parts below into the matching settings.

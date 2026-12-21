@@ -199,3 +199,24 @@ SELECT
 FROM retail r
 JOIN dim_store st ON r.store_id = st.store_id
 LEFT JOIN b2b b ON r.store_id = b.store_id AND r.month = b.month;
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_customer_health AS
+WITH signals AS (
+  SELECT
+    customer_id,
+    sum(IF(status = 'won' AND closed_date BETWEEN date_sub(current_date(), 89) AND current_date(), expected_revenue, 0)) AS won_90,
+    sum(IF(status = 'pending', expected_revenue, 0)) AS open_value,
+    datediff(current_date(), max(IF(status = 'won', closed_date, NULL))) AS days_since_win,
+    coalesce(avg(IF(status IN ('won', 'lost') AND datediff(current_date(), closed_date) BETWEEN 0 AND 89, IF(status = 'won', 1, 0), NULL)), 0)
+    - coalesce(avg(IF(status IN ('won', 'lost') AND datediff(current_date(), closed_date) BETWEEN 90 AND 179, IF(status = 'won', 1, 0), NULL)), 0) AS trend
+  FROM gold_crm_opportunities
+  WHERE customer_id IS NOT NULL
+  GROUP BY customer_id
+), scored AS (
+  SELECT
+    *, IF(won_90 > 0, 35, 0) + IF(open_value > 0, 25, 0)
+    + IF(days_since_win <= 30, 20, 0) + IF(trend > 0, 20, 0) AS score
+  FROM signals
+)
+SELECT *, CASE WHEN score >= 70 THEN 'high' WHEN score >= 30 THEN 'medium' ELSE 'low' END AS health
+FROM scored;

@@ -1,3 +1,5 @@
+> **nsandrin development branch** — Follow [the F1–F10 setup and verification notes](docs/nsandrin.md) before the original walkthrough. Inventory, ID snapshots, access policies and a warehouse are now prerequisites. Workspace acceptance is pending.
+
 # retailForecast
 
 **Retail sales use case on Databricks: pipeline, dashboard and demand forecast, with Odoo CRM.**
