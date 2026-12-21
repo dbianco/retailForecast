@@ -115,9 +115,20 @@ DEFAULT_PARAMS = dict(loss="poisson", learning_rate=0.08, max_iter=400, max_leaf
                       min_samples_leaf=40, l2_regularization=1.0, random_state=42)
 
 
-def train_model(train: pd.DataFrame, **params) -> Pipeline:
+QUANTILES = (0.1, 0.9)  # low and high estimate: an 80% range
+
+
+def train_model(train: pd.DataFrame, loss: str | None = None, quantile: float | None = None, **params) -> Pipeline:
     """A scikit-learn Pipeline (encoder + gradient boosting). It uses only sklearn classes,
-    so MLflow can log it, Unity Catalog can register it and Model Serving can serve it as is."""
+    so MLflow can log it, Unity Catalog can register it and Model Serving can serve it as is.
+
+    Default is the Poisson point model. Pass quantile=q (loss defaults to "quantile") to train a model
+    for that percentile with the same features, encoder and parameters."""
+    if quantile is not None:
+        loss = loss or "quantile"
+        params["quantile"] = quantile
+    if loss is not None:
+        params["loss"] = loss
     encoder = ColumnTransformer(
         [("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=np.nan), CATEGORICAL),
          ("num", "passthrough", NUMERIC)]
@@ -128,6 +139,23 @@ def train_model(train: pd.DataFrame, **params) -> Pipeline:
     pipe = Pipeline([("encode", encoder), ("model", model)])
     pipe.fit(model_input(train), train[TARGET])
     return pipe
+
+
+def enforce_interval(forecast, p10, p90):
+    """Round to one decimal, then clip the bounds around the point forecast so that
+    0 <= p10 <= forecast <= p90. The point forecast is never modified. Returns (p10, p90)."""
+    f = np.round(np.asarray(forecast, float), 1)
+    low = np.minimum(np.maximum(np.round(np.asarray(p10, float), 1), 0.0), f)
+    high = np.maximum(np.round(np.asarray(p90, float), 1), f)
+    return low, high
+
+
+def interval_coverage(actual, p10, p90) -> float:
+    """Share of rows with p10 <= actual <= p90 (bounds inclusive). NaN for empty input."""
+    actual, p10, p90 = (np.asarray(x, float) for x in (actual, p10, p90))
+    if actual.size == 0:
+        return float("nan")
+    return float(np.mean((actual >= p10) & (actual <= p90)))
 
 
 def model_input(df: pd.DataFrame) -> pd.DataFrame:
@@ -187,14 +215,20 @@ def split_backtest(features: pd.DataFrame):
     return known[known["sale_date"] <= cutoff], known[known["sale_date"] > cutoff], cutoff
 
 
-def accuracy_table(test: pd.DataFrame, pred_col: str = "forecast") -> pd.DataFrame:
-    """Backtest error per store and product, worst first: tells planners where to double-check."""
+def accuracy_table(test: pd.DataFrame, pred_col: str = "forecast",
+                   p10_col: str | None = None, p90_col: str | None = None) -> pd.DataFrame:
+    """Backtest error per store and product, worst first: tells planners where to double-check.
+    With p10_col and p90_col it also reports interval_coverage and mean_interval_width per pair."""
     rows = []
     for (s, p), grp in test.groupby(["store_id", "product_id"]):
-        rows.append({
+        row = {
             "store_id": s, "product_id": p, "category": grp["category"].iat[0],
             "actual_units": float(grp[TARGET].sum()), "forecast_units": float(grp[pred_col].sum()),
             "wape": wape(grp[TARGET], grp[pred_col]), "bias": bias(grp[TARGET], grp[pred_col]),
-        })
+        }
+        if p10_col and p90_col:
+            row["interval_coverage"] = interval_coverage(grp[TARGET], grp[p10_col], grp[p90_col])
+            row["mean_interval_width"] = float((grp[p90_col] - grp[p10_col]).mean())
+        rows.append(row)
     # Series with no actual units have no defined error (NaN): sorted last here, and filtered out of the watchlist query.
     return pd.DataFrame(rows).sort_values("wape", ascending=False, na_position="last").reset_index(drop=True)

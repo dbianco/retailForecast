@@ -119,6 +119,8 @@ Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 - p10 ≤ forecast ≤ p90 for every row.
 - The three models are registered as one MLflow model or as three versions with clear names and aliases; the choice is documented.
 
+**Status.** Implemented on `feature/F4-forecast-prediction-intervals`. Three Unity Catalog models (`demand_forecast`, `demand_forecast_p10`, `demand_forecast_p90`), each with alias `champion`; bounds are clipped around the point forecast, not sorted. Local backtest coverage is 79%. Not yet run in a workspace.
+
 **Touches.** `src/forecast_lib.py`, `src/04_demand_forecast.py`, `src/03_dashboard_queries.sql`, Genie instructions.
 
 ---
