@@ -5,6 +5,8 @@ regional B2B teams. This script creates, through the JSON-2 API:
 
   - 6 sales teams (one per region) and 6 salespeople
   - 12 CRM tags, one per store ("S04 Nueva Cordoba"): the store that serves the account
+  - 5 category tags ("Cat: Dairy"), one per opportunity: the product category of the contract
+  - the optional date field crm.lead.x_contract_start (first day of the contract), set on every won opportunity
   - 7 industry tags for companies and 2 extra lost reasons
   - 150 business customers in the stores' cities
   - ~700 opportunities opened between Jan 2025 and Nov 2026: won, lost, and still open
@@ -29,6 +31,16 @@ SEED = 7
 FIRST_OPEN = date(2025, 1, 2)
 LAST_OPEN = date(2026, 11, 28)
 AS_OF = date(2026, 11, 30)  # same last day as the sales data
+CATEGORIES = ["Beverages", "Snacks", "Dairy", "Household", "Personal Care"]
+CATEGORY_TAG_PREFIX = "Cat: "
+CONTRACT_START_FIELD = "x_contract_start"
+# Won contracts added for the forecast acceptance checks: (company index, category, monthly USD, closed, starts).
+# One starts mid-month inside the 28-day window after AS_OF, one right after the window opens, one before it.
+EXTRA_CONTRACTS = [
+    (0, "Dairy", 6000, date(2026, 11, 26), date(2026, 12, 10)),
+    (1, "Beverages", 4500, date(2026, 11, 27), date(2026, 12, 15)),
+    (2, "Snacks", 3000, date(2026, 11, 20), date(2026, 11, 20)),
+]
 
 INDUSTRIES = {
     # industry: (count, median monthly contract USD, base win rate, main category of interest)
@@ -63,11 +75,30 @@ def by_name(client: OdooClient, model: str, domain=None) -> dict[str, int]:
     return {r["name"]: r["id"] for r in client.search_read(model, domain or [], ["name"])}
 
 
+def ensure_contract_start_field(odoo: OdooClient) -> None:
+    """Create crm.lead.x_contract_start (date) if missing. Fails fast: the demo needs the field on every won contract."""
+    existing = odoo.search_read("ir.model.fields", [["model", "=", "crm.lead"], ["name", "=", CONTRACT_START_FIELD]], ["id"])
+    if existing:
+        return
+    try:
+        model_id = odoo.search_read("ir.model", [["model", "=", "crm.lead"]], ["id"])[0]["id"]
+        odoo.create("ir.model.fields", [{
+            "name": CONTRACT_START_FIELD, "model_id": model_id, "field_description": "Contract start",
+            "ttype": "date", "state": "manual",
+        }])
+    except (OdooError, IndexError) as exc:
+        raise OdooError(
+            f"Could not create the custom field crm.lead.{CONTRACT_START_FIELD} ({exc}). Creating fields needs an API key of an "
+            "administrator (Settings access) and, on some editions, developer mode. Create the date field by hand or fix the "
+            "key, then run the seed again; without it contract start dates would silently be missing.") from exc
+
+
 def run():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stores", default=str(Path(__file__).resolve().parent.parent / "data/stores/stores.csv"))
     args = ap.parse_args()
     rng = np.random.default_rng(SEED)
+    start_rng = np.random.default_rng(SEED + 1)  # separate stream: the original data stays identical
     odoo = OdooClient()
 
     if odoo.call("crm.lead", "search_count", domain=[["active", "in", [True, False]]]):
@@ -82,6 +113,8 @@ def run():
     if missing_stages or missing_reasons or not has_won_stage:
         raise OdooError(f"Odoo CRM is missing stages {missing_stages}, lost reasons {missing_reasons} "
                         f"or a won stage (present: {has_won_stage}). Install the CRM app with its default data.")
+
+    ensure_contract_start_field(odoo)
 
     with open(args.stores, newline="", encoding="utf-8") as fh:
         stores = list(csv.DictReader(fh))
@@ -103,6 +136,8 @@ def run():
     # Store tags on opportunities, industry tags on companies, extra lost reasons
     store_tag = dict(zip([s["store_id"] for s in stores],
                          odoo.create("crm.tag", [{"name": f"{s['store_id']} {s['store_name']}"} for s in stores])))
+    category_tag = {n: i for n, i in zip(CATEGORIES, odoo.create(
+        "crm.tag", [{"name": CATEGORY_TAG_PREFIX + n} for n in CATEGORIES]))}
     industry_tag = dict(zip(INDUSTRIES, odoo.create("res.partner.category", [{"name": i} for i in INDUSTRIES])))
     odoo.create("crm.lost.reason", [{"name": n} for n in EXTRA_LOST_REASONS])
     lost_reasons = by_name(odoo, "crm.lost.reason")
@@ -142,14 +177,14 @@ def run():
         expected_close = opened + timedelta(days=int(cycle * rng.uniform(0.7, 1.1)))
         value = round(float(median_value * rng.lognormal(0, 0.45)), -1)
         category = focus if rng.random() < 0.6 else str(
-            rng.choice(["Beverages", "Snacks", "Dairy", "Household", "Personal Care"]))
+            rng.choice(CATEGORIES))
         vals = {
             "name": f"{c['name']}: {category} monthly supply",
             "type": "opportunity",
             "partner_id": c["id"],
             "team_id": teams[region],
             "user_id": users[region],
-            "tag_ids": [[6, 0, [store_tag[c["store"]["store_id"]]]]],
+            "tag_ids": [[6, 0, [store_tag[c["store"]["store_id"]], category_tag[category]]]],
             "expected_revenue": value,
             "date_open": dt(opened),
             "date_deadline": expected_close.isoformat(),
@@ -159,7 +194,9 @@ def run():
             # Bigger deals are a little harder to win
             p_win = base_win + REGION_WIN_ADJ[region] - 0.04 * np.log(value / median_value)
             if rng.random() < p_win:
-                vals.update(stage_id=won_stage, probability=100.0, date_closed=dt(decided, 16))
+                start = decided + timedelta(days=int(start_rng.integers(0, 15)))   # contracts start 0 to 14 days after closing
+                vals.update(stage_id=won_stage, probability=100.0, date_closed=dt(decided, 16),
+                            **{CONTRACT_START_FIELD: start.isoformat()})
                 counts["won"] += 1
             else:
                 reason = rng.choice(list(LOST_WEIGHTS), p=list(LOST_WEIGHTS.values()))
@@ -172,6 +209,20 @@ def run():
             vals.update(stage_id=stage, probability=open_prob[stage])
             counts["open"] += 1
         lead_vals.append(vals)
+
+    # Extra won contracts for the acceptance checks (see EXTRA_CONTRACTS)
+    for idx, category, value, closed, starts in EXTRA_CONTRACTS:
+        c = companies[idx]
+        lead_vals.append({
+            "name": f"{c['name']}: {category} monthly supply", "type": "opportunity", "partner_id": c["id"],
+            "team_id": teams[c["store"]["region"]], "user_id": users[c["store"]["region"]],
+            "tag_ids": [[6, 0, [store_tag[c["store"]["store_id"]], category_tag[category]]]],
+            "expected_revenue": float(value), "date_open": dt(closed - timedelta(days=30)),
+            "date_deadline": closed.isoformat(), "stage_id": won_stage, "probability": 100.0,
+            "date_closed": dt(closed, 16), CONTRACT_START_FIELD: starts.isoformat(),
+        })
+        counts["won"] += 1
+        n_opps += 1
 
     for k in range(0, len(lead_vals), 200):
         odoo.create("crm.lead", lead_vals[k:k + 200])

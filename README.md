@@ -45,16 +45,18 @@ The generator builds in realistic patterns so the dashboard and the model have s
 - **Promotions**: lift depends on the discount and the category. Promotions are planned through 28 December 2026, so the forecast can use them.
 - **Bad rows on purpose**: 167 rows without a store and 168 with negative units, for the pipeline's quality rules to catch.
 
-**B2B sales in Odoo CRM.** The chain also sells monthly supply contracts to restaurants, hotels, cafes, offices, schools, gyms and caterers through six regional teams. They use the standard CRM app of Odoo 19 Community, with no custom modules. Two standard features carry the link to the retail model:
+**B2B sales in Odoo CRM.** The chain also sells monthly supply contracts to restaurants, hotels, cafes, offices, schools, gyms and caterers through six regional teams. They use the standard CRM app of Odoo 19 Community, with no custom modules. Standard features carry the link to the retail model:
 
 - **Store:** a CRM tag on each opportunity names the store that serves the account, for example “S04 Nueva Cordoba”.
 - **Industry:** a contact tag on each company gives its industry.
+- **Category:** a second CRM tag on each opportunity, `Cat: Dairy`, `Cat: Snacks` and so on, gives the product category of the contract. The decision and the alternatives are in [docs/decisions/005-crm-category-representation.md](docs/decisions/005-crm-category-representation.md).
+- **Contract start:** an optional date field `x_contract_start`, created by the seed script (no module), gives the first day of a won contract. When it is empty, the pipeline uses the close date.
 
-`odoo/seed_odoo_crm.py` loads 150 companies and 700 opportunities opened between January 2025 and November 2026. Of those, 329 were won, 330 were lost and 41 are still open. `expected_revenue` is the expected monthly contract value in USD.
+`odoo/seed_odoo_crm.py` loads 150 companies and 700 opportunities opened between January 2025 and November 2026. Of those, 329 were won, 330 were lost and 41 are still open. `expected_revenue` is the expected monthly contract value in USD. The seed also adds three won contracts for acceptance checks: one starting on 10 December 2026 and one on 15 December 2026 (both inside the forecast window) and one that started on 20 November.
 
 | Odoo model | Records | Fields extracted |
 | --- | --- | --- |
-| crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, write\_date |
+| crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, x\_contract\_start (when the field exists), write\_date |
 | res.partner (companies) | 151 | name, city, country, industry tag, write\_date |
 | crm.tag, res.partner.category | 12, 7 | store tags, industry tags |
 
@@ -100,7 +102,8 @@ In the pipeline, `bronze_odoo_id_snapshots` keeps every snapshot, `crm_latest_sn
 | Bronze | bronze\_odoo\_crm\_lead, bronze\_odoo\_res\_partner | Streaming tables | Every extracted record version, read incrementally from the JSON Lines files |
 | Silver | silver\_crm\_opportunities | Materialized view | Latest version of each opportunity (highest write\_date wins); rejects negative amounts |
 | Silver | dim\_crm\_customer, dim\_crm\_tag, dim\_crm\_industry | Materialized views | Companies with industry; tags with the store code parsed from the name |
-| Gold | gold\_crm\_opportunities | Materialized view | Each opportunity with industry, serving store, region, status (won, lost, open), weighted value and days to close |
+| Gold | gold\_crm\_opportunities | Materialized view | Each opportunity with industry, serving store, region, category (from the `Cat:` tag), start date, status (won, lost, open), weighted value and days to close |
+| Gold | gold\_b2b\_contracts | Materialized view | One row per won, active contract: store, category, monthly value, start date (the close date when the field is empty) and whether it is usable, with the reason when not |
 | Gold | gold\_store\_b2b\_monthly | Materialized view | Per store and month: retail revenue from gold\_daily\_sales next to B2B deals won, lost and their contract value |
 
 The last table is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
@@ -163,6 +166,22 @@ Daily error stays high because the synthetic sales carry deliberate day-to-day n
 
 **Model registry.** Three Unity Catalog models, each with the alias `champion`: `demand_forecast` (expected value, unchanged), `demand_forecast_p10` and `demand_forecast_p90`. The three aliases move together, after the tables are written, gated by the point model's backtest WAPE. Each quantile version has the tags `quantile` and `paired_point_version` (the point model version it was trained with); look up the current models with `models:/<name>@champion`. Three plain scikit-learn models were chosen over one custom `pyfunc` returning three columns, so `demand_forecast@champion` stays exactly as consumers know it and every model serves with standard code. Training now fits six models per run (three in the backtest, three on all history); locally the backtest trio takes about 15 seconds. The run time in a workspace has not been measured yet.
 
+**B2B contracts as known demand.** The retail models only learn from past point-of-sale sales, so they cannot know that a hotel contract starts next week. Won contracts from Odoo are added as a separate line, not as a model feature: the sales history holds no contract purchases, so a feature would always be zero in training and learn nothing. This is an additive data product. `forecast_units`, `forecast_p10` and `forecast_p90` stay exactly as the models produce them.
+
+*Conversion rule.* For every won, active contract and every day from its start date onward:
+
+`daily units = monthly value / average category price / days in that day's month`
+
+- *Monthly value* is `expected_revenue` (USD a month). *Average category price* is the chain-wide units-weighted net price (`SUM(net_revenue) / SUM(units_sold)`) of the category over the last 90 days of sales, or the mean list price of the category when it had no recent sales.
+- *Start date* is `x_contract_start`, or the close date when the field is empty (counted as `start_date_fallback` in `gold_b2b_quality`, the contract still contributes). Each day uses the length of its own month, so a span across a month boundary changes the daily figure.
+- Contracts of one store and category on the same day add up. A contract has no end date: it counts until it is lost, archived or deleted in Odoo, from the next run. Open opportunities are not weighted in. USD only.
+- *Worked example (check by hand):* a contract of USD 3,100 a month in a category averaging USD 2.50 a unit gives 3,100 / 2.50 / 31 = 40 units a day in December, and 3,100 / 2.50 / 30 = 41.3 units a day in November.
+- *Contracts that cannot be used* give zero units and are counted per reason in `gold_b2b_quality`: `no_store`, `no_category`, `no_price`, `non_positive_value`, `no_start_date_and_no_close_date`, `multiple_store_tags`, `multiple_category_tags`.
+
+*Tables.* `gold_b2b_contracts` (pipeline) holds the contracts. The notebook writes `gold_b2b_known_units` (store, category, day, `b2b_units`, `contract_count`, for the next 28 days and the 28 backtest days) and `gold_b2b_quality` (contracts per reason). `gold_demand_forecast` and its history gain `b2b_units` (the category units split over the store's products by their share of the last 90 days, one decimal) and `forecast_total = forecast_units + b2b_units`; old history rows keep NULL. The dashboard shows the B2B line as a separate series, and no query adds contract value to retail revenue.
+
+*Backtest.* The notebook logs `wape_retail_only` and `wape_with_b2b` overall and for `no_contract_stores` and `contract_stores` (contracts known at the backtest cutoff). For stores without contracts the two are identical by construction, and the notebook asserts that no such row changes. For stores with contracts, WAPE gets worse in the sample, because the synthetic actuals contain no contract purchases while the forecast now includes them. The champion gate still uses the point model's retail WAPE only.
+
 ## How to run it
 
 The whole example runs in about 45 minutes: Databricks Free Edition for the lakehouse, and Docker on a laptop for Odoo. Everything uses the catalog `workspace` that Free Edition creates. On a full workspace, replace it with a catalog you can write to.
@@ -178,7 +197,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 5. In `odoo/`, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` and `ODOO_ADMIN_PASSWORD`, run `docker compose up -d`, then create the database and install the CRM app with `docker compose run --rm odoo odoo -d retail_crm -i crm --stop-after-init` (the database manager page is disabled and the port is bound to localhost). Open http://localhost:8069.
 6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
-7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities.
+7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities, with their category tags and contract start dates. It creates the date field `x_contract_start`, which needs an administrator API key (and developer mode on some editions); it stops with a message when it cannot.
 8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel.
 
 **Pipeline, model, dashboard and Genie**
@@ -204,7 +223,7 @@ The code and data in this repository:
 | src/02\_metric\_view.sql | Notebook: metric view sales\_metrics |
 | src/03\_dashboard\_queries.sql | Ten dashboard datasets, with the widget for each |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
-| src/forecast\_lib.py | Feature and model code |
+| src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
 | src/generate\_data\_lib.py | Generator logic, imported by the notebook and the tests |
 | odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
 | odoo/seed\_odoo\_crm.py | Loads synthetic B2B CRM data into Odoo through the JSON-2 API |
@@ -225,5 +244,4 @@ To turn this into a real pilot:
 - **Odoo at scale:** ingest Odoo's PostgreSQL database directly with the Lakeflow Connect PostgreSQL connector (Public Preview, change data capture). That needs network access from Databricks to the database and mapping Odoo's internal tables; the API extract avoids both.
 - **Schedule the extract:** run `odoo_extract.py` as a Lakeflow Job task in a workspace that can reach Odoo, instead of from a laptop.
 - **Access control:** add Unity Catalog row filters so each regional manager sees only their stores and B2B accounts.
-- **Use B2B in the forecast:** add won contracts as known future demand per store and category.
 - **Close the loop:** serve the model through Model Serving, or show the forecast in a Databricks App where planners adjust and approve orders.

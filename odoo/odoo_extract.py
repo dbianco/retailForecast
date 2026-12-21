@@ -56,6 +56,9 @@ MODELS = {
     "crm.tag": ([], ["name", "write_date"]),
     "res.partner.category": ([], ["name", "write_date"]),
 }
+# Custom fields requested only when the Odoo database has them (fields_get lists them), so an Odoo without the field still
+# extracts. crm.lead.x_contract_start is the first day of a B2B contract; the pipeline falls back to the close date without it.
+OPTIONAL_FIELDS = {"crm.lead": ["x_contract_start"]}
 PAGE = 500
 RECONCILE_MODELS = ("crm.lead", "res.partner")
 ID_PAGE = 1000
@@ -91,6 +94,7 @@ def extract_model(odoo: OdooClient, model: str, since: Optional[str]):
     """
     domain, fields = MODELS[model]
     types = {f: meta["type"] for f, meta in odoo.fields_get(model).items()}
+    fields = fields + [f for f in OPTIONAL_FIELDS.get(model, []) if f in types]
     # >= so records written in the same second as the last run are not missed; the pipeline dedupes
     page_domain = domain + [["write_date", ">=", since]] if since else domain
     while True:

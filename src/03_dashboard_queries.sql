@@ -75,6 +75,8 @@ ORDER BY category, discount_pct;
 -- units_low and units_high draw the band around the forecast line (NULL for actual).
 -- They are weekly sums of the daily 10th and 90th percentiles, so the band is wider than
 -- the true 80% range of the weekly total (conservative).
+-- The series 'b2b contracts' is the known units of won B2B contracts (b2b_units), a separate line next to the retail
+-- forecast. Draw it stacked on top of 'forecast' for the total. It is units only: no contract revenue is added to retail revenue.
 -- ---------------------------------------------------------------------------
 SELECT
   DATE_TRUNC('WEEK', sale_date) AS week,
@@ -95,6 +97,16 @@ SELECT
   SUM(forecast_units) AS units,
   SUM(forecast_p10) AS units_low,
   SUM(forecast_p90) AS units_high
+FROM workspace.retail_demo.gold_demand_forecast
+GROUP BY ALL
+UNION ALL
+SELECT
+  DATE_TRUNC('WEEK', sale_date) AS week,
+  category,
+  'b2b contracts' AS series,
+  SUM(b2b_units) AS units,
+  CAST(NULL AS DOUBLE) AS units_low,
+  CAST(NULL AS DOUBLE) AS units_high
 FROM workspace.retail_demo.gold_demand_forecast
 GROUP BY ALL
 ORDER BY week, category, series;

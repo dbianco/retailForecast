@@ -12,7 +12,7 @@ AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
   '/Volumes/${catalog}/${schema}/raw/odoo/crm_lead/',
   format => 'json',
-  schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN'
+  schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN, x_contract_start STRING'
 );
 
 CREATE OR REFRESH STREAMING TABLE bronze_odoo_res_partner
@@ -68,6 +68,7 @@ AS SELECT
   b.won_status AS status,
   b.active,
   b.lost_reason_id_name AS lost_reason,
+  CAST(b.x_contract_start AS DATE) AS contract_start_date,   -- optional custom field; NULL when absent
   CAST(b.date_open AS TIMESTAMP) AS opened_at,
   CAST(b.date_deadline AS DATE) AS expected_close_date,
   CAST(b.date_closed AS TIMESTAMP) AS closed_at,
@@ -79,11 +80,12 @@ WHERE ls.model IS NULL OR CAST(b.create_date AS TIMESTAMP) > ls.snapshot_at OR s
 QUALIFY ROW_NUMBER() OVER (PARTITION BY b.id ORDER BY CAST(b.write_date AS TIMESTAMP) DESC, b._extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_tag
-COMMENT 'Odoo CRM tags. Tags named "S04 Nueva Cordoba" link an opportunity to the store that serves it'
+COMMENT 'Odoo CRM tags. Tags named "S04 Nueva Cordoba" link an opportunity to the store that serves it. Tags named "Cat: Dairy" give its product category'
 AS SELECT
   id AS tag_id,
   name AS tag_name,
-  NULLIF(regexp_extract(name, '^(S[0-9]{2}) ', 1), '') AS store_id
+  NULLIF(regexp_extract(name, '^(S[0-9]{2}) ', 1), '') AS store_id,
+  NULLIF(TRIM(regexp_extract(name, '^Cat: (.+)$', 1)), '') AS category
 FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/crm_tag/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
@@ -125,6 +127,14 @@ AS WITH opportunity_store AS (
   JOIN dim_crm_tag t ON t.tag_id = x.tag_id
   WHERE t.store_id IS NOT NULL
   GROUP BY x.opportunity_id
+),
+opportunity_category AS (
+  -- The product category comes from a "Cat: <name>" tag, never from the opportunity name. Same rule as the store tag.
+  SELECT x.opportunity_id, MIN(t.category) AS category, COUNT(DISTINCT t.category) AS category_tag_count
+  FROM (SELECT opportunity_id, explode(tag_ids) AS tag_id FROM silver_crm_opportunities) x
+  JOIN dim_crm_tag t ON t.tag_id = x.tag_id
+  WHERE t.category IS NOT NULL
+  GROUP BY x.opportunity_id
 )
 SELECT
   o.opportunity_id,
@@ -148,9 +158,13 @@ SELECT
   o.expected_close_date,
   CAST(o.closed_at AS DATE) AS closed_date,
   DATEDIFF(CAST(o.closed_at AS DATE), CAST(o.opened_at AS DATE)) AS days_to_close,
-  o.lost_reason
+  o.lost_reason,
+  oc.category,                                 -- from the Cat: tag; arbitrary pick among several, see category_tag_count
+  COALESCE(oc.category_tag_count, 0) AS category_tag_count,
+  o.contract_start_date                        -- NULL when the Odoo field is empty
 FROM silver_crm_opportunities o
 LEFT JOIN opportunity_store os ON o.opportunity_id = os.opportunity_id
+LEFT JOIN opportunity_category oc ON o.opportunity_id = oc.opportunity_id
 LEFT JOIN dim_store st ON os.store_id = st.store_id
 LEFT JOIN dim_crm_customer c ON o.customer_id = c.customer_id
 WHERE o.type = 'opportunity';
@@ -186,6 +200,40 @@ SELECT
 FROM retail r
 JOIN dim_store st ON r.store_id = st.store_id
 LEFT JOIN b2b b ON r.store_id = b.store_id AND r.month = b.month;
+
+-- ============ GOLD: won B2B contracts as known future demand ============
+-- One row per won, active opportunity. Only reasons decidable from these columns are set here; the notebook adds no_price
+-- (needs the 90-day sales mix) and the non-blocking start_date_fallback. expected_revenue is a monthly contract value in USD
+-- and is never summed with retail revenue.
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_b2b_contracts
+COMMENT 'Won and active B2B contracts with store, category, monthly value and start date (the close date when the start field is empty). usable = false rows carry the reason and never produce forecast units'
+AS SELECT
+  opportunity_id,
+  customer_id,
+  store_id,
+  category,
+  expected_revenue AS monthly_value,
+  closed_date,
+  COALESCE(contract_start_date, closed_date) AS start_date,
+  CASE WHEN contract_start_date IS NOT NULL THEN 'field' ELSE 'close_date' END AS start_date_source,
+  unusable_reason IS NULL AS usable,
+  unusable_reason
+FROM (
+  SELECT
+    g.*,
+    CASE
+      WHEN g.store_tag_count > 1 THEN 'multiple_store_tags'
+      WHEN g.store_id IS NULL THEN 'no_store'
+      WHEN g.category_tag_count > 1 THEN 'multiple_category_tags'
+      WHEN g.category IS NULL THEN 'no_category'
+      WHEN COALESCE(g.expected_revenue, 0) <= 0 THEN 'non_positive_value'
+      WHEN g.contract_start_date IS NULL AND g.closed_date IS NULL THEN 'no_start_date_and_no_close_date'
+    END AS unusable_reason
+  FROM gold_crm_opportunities g
+  JOIN silver_crm_opportunities s ON s.opportunity_id = g.opportunity_id
+  WHERE g.status = 'won' AND s.active
+) c;
 
 -- ============ GOLD: audit of records deleted in Odoo ============
 -- Derived from the snapshot history and the bronze extracts only (no state), so a refresh never duplicates a row and the first

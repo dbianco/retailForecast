@@ -144,6 +144,8 @@ Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 
 **Touches.** `odoo/seed_odoo_crm.py`, `odoo/odoo_extract.py`, `src/pipeline/crm_pipeline.sql`, `src/forecast_lib.py`, `src/04_demand_forecast.py`.
 
+**Status.** Implemented on `feature/F5-b2b-known-demand`. Done as an additive data product, not a regressor feature: `gold_b2b_known_units`, and `b2b_units` and `forecast_total` on `gold_demand_forecast`; the retail forecast and its interval are unchanged. Category is a `Cat: <name>` tag, start date the custom field `x_contract_start` (decision record in `docs/decisions/005-crm-category-representation.md`). Not yet run in a workspace.
+
 ---
 
 ## F6. Inventory, stock cover and stock-out alerts
