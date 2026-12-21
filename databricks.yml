@@ -1,5 +1,8 @@
 # Declarative Automation Bundle (formerly Databricks Asset Bundle) for the retail demo.
-# Optional: everything here can also be created by hand in the UI (see README, steps 4 and 7).
+# One `bundle run retail_daily` takes a fresh workspace end-to-end: schema +
+# volume (`setup_schema`), synthetic CSVs (`seed_data`), Lakeflow pipeline
+# (`refresh_pipeline`) and the demand forecast (`demand_forecast`). Everything
+# here can also be created by hand in the UI (see README's "How to run it").
 #
 #   databricks auth login --host https://<your-workspace-url>
 #   databricks bundle validate
@@ -44,7 +47,23 @@ resources:
         timezone_id: America/Argentina/Cordoba
         pause_status: PAUSED   # unpause to run every day at 06:00
       tasks:
+        # Idempotent: 00_setup.sql uses CREATE SCHEMA/VOLUME IF NOT EXISTS,
+        # and 01_generate_data.py writes deterministic CSVs by month so re-runs
+        # overwrite with identical content. A fresh workspace reaches a green
+        # retail_daily run with no manual setup.
+        - task_key: setup_schema
+          notebook_task:
+            notebook_path: ./src/00_setup.sql
+        - task_key: seed_data
+          depends_on:
+            - task_key: setup_schema
+          notebook_task:
+            notebook_path: ./src/01_generate_data.py
+            base_parameters:
+              output_dir: /Volumes/${var.catalog}/${var.schema}/raw
         - task_key: refresh_pipeline
+          depends_on:
+            - task_key: seed_data
           pipeline_task:
             pipeline_id: ${resources.pipelines.retail_pipeline.id}
         - task_key: demand_forecast
