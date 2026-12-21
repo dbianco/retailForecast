@@ -12,6 +12,9 @@ Add these objects (all in `workspace.retail_demo`):
 | `gold_daily_sales` | Detail per day, store and product |
 | `gold_promo_lift` | Promotion effect by product and discount |
 | `gold_demand_forecast` | Next 28 days of forecast units per store and product, with a low (`forecast_p10`) and high (`forecast_p90`) estimate |
+| `gold_b2b_known_units` | Known daily units from won B2B contracts per store, category and day (next 28 days and the 28 backtest days) |
+| `gold_b2b_contracts` | Won, active B2B contracts with store, category, monthly value, start date and whether they are usable |
+| `gold_b2b_quality` | Contracts per data-quality reason (for example no_category, no_price, start_date_fallback) |
 | `forecast_accuracy` | Backtest error per store and product, plus how often actuals fell inside the range (`interval_coverage`) and the mean range width (`mean_interval_width`) |
 | `dim_store`, `dim_product`, `dim_promotion` | Reference data, including planned promotions |
 | `gold_crm_opportunities` | B2B opportunities from Odoo CRM, with industry, store, region, stage and status |
@@ -35,6 +38,10 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
   say they are the 10th and 90th percentile. A weekly sum of the daily bounds is wider than the true weekly range.
   interval_coverage in forecast_accuracy is the share of backtest days inside the range (about 0.8 is well calibrated);
   mean_interval_width shows how wide the range is per product.
+- b2b_units in gold_demand_forecast is the known daily demand of won B2B contracts, kept apart from the retail forecast.
+  forecast_total = forecast_units + b2b_units. forecast_units, forecast_p10 and forecast_p90 are retail only, so the range
+  does not include b2b_units. For "how much will we need" questions use forecast_total and say how much is B2B.
+  Old rows of gold_demand_forecast_history have NULL b2b_units and forecast_total.
 - B2B data comes from Odoo CRM. expected_revenue on an opportunity is the expected MONTHLY contract value in USD,
   not a one-off sale. status is won, lost or pending (pending = still open).
   weighted_revenue = expected_revenue x probability. Win rate = won / (won + lost), using closed_date for the period.

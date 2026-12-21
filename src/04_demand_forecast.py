@@ -10,6 +10,8 @@
 # MAGIC 3. **Final models**: retrains three models on all history (expected value, 10th and 90th percentile) and registers them in Unity Catalog as `demand_forecast`, `demand_forecast_p10` and `demand_forecast_p90`. The new versions get the alias `champion` together, only if the point model's backtest WAPE is not worse than the current champion's (within a small tolerance), and only after the tables below are written.
 # MAGIC 4. **Scoring**: writes the next 28 days to `gold_demand_forecast` (latest run only) with the champion models, including `forecast_p10` and `forecast_p90` (always `0 <= p10 <= forecast_units <= p90`), ready for the dashboard and Genie, and appends the same rows with their `run_id` and `created_at` to `gold_demand_forecast_history`.
 # MAGIC
+# MAGIC 5. **Known B2B demand**: won B2B contracts from the CRM (`gold_b2b_contracts`) become daily units (`monthly value / average category price / days in month`, from the start date). They are written to `gold_b2b_known_units` and added to the forecast as a separate line: `b2b_units` and `forecast_total = forecast_units + b2b_units`. The retail models, `forecast_units`, `forecast_p10` and `forecast_p90` do not change. `gold_b2b_quality` counts contracts per data-quality reason. The backtest logs the WAPE with and without the B2B line, split by stores with and without contracts.
+# MAGIC
 # MAGIC Feature and model code lives in `forecast_lib.py` next to this notebook.
 
 # COMMAND ----------
@@ -25,6 +27,7 @@ dbutils.library.restartPython()
 from datetime import datetime, timezone
 
 import mlflow
+import pandas as pd
 from mlflow import MlflowClient
 from mlflow.models import infer_signature
 
@@ -35,15 +38,24 @@ from forecast_lib import (
     TARGET,
     accuracy_table,
     add_features,
+    append_b2b_columns,
+    b2b_daily_units,
+    backtest_b2b_metrics,
     bias,
     build_panel,
+    category_avg_price,
+    classify_contracts,
+    contract_quality,
+    contracts_known_at,
     enforce_interval,
     finite_metrics,
     interval_coverage,
     model_input,
+    no_contract_violations,
     seasonal_naive,
     should_promote,
     split_backtest,
+    split_to_products,
     train_model,
     wape,
 )
@@ -71,10 +83,14 @@ mlflow.set_registry_uri("databricks-uc")
 
 # COMMAND ----------
 
-sales = spark.table(fq("silver_sales")).select("sale_date", "store_id", "product_id", "units_sold").toPandas()
+sales = spark.table(fq("silver_sales")).select("sale_date", "store_id", "product_id", "units_sold", "net_revenue").toPandas()
 stores = spark.table(fq("dim_store")).toPandas()
 products = spark.table(fq("dim_product")).toPandas()
 promotions = spark.table(fq("dim_promotion")).toPandas()
+
+# Won B2B contracts from the CRM pipeline (one row per contract; a contract value is never added to retail revenue)
+contracts = spark.table(fq("gold_b2b_contracts")).toPandas()
+sales_by_category = sales.merge(products[["product_id", "category"]], on="product_id")
 
 panel = build_panel(sales, stores, products, promotions)
 features = add_features(panel)
@@ -114,6 +130,19 @@ with mlflow.start_run(run_name="backtest"):
     metrics["interval_width_mean"] = float((test["p90"] - test["p10"]).mean())
     with_sales = test[test[TARGET] > 0]
     coverage_with_sales = interval_coverage(with_sales[TARGET], with_sales["p10"], with_sales["p90"])  # diagnostic: zeros are easy to cover
+
+    # Known B2B demand at the cutoff: only contracts won by then, priced with sales before the cutoff
+    backtest_days = sorted(test["sale_date"].unique())
+    backtest_contracts = contracts_known_at(contracts, cutoff)
+    backtest_price = category_avg_price(sales_by_category, products, as_of=cutoff)
+    backtest_known = b2b_daily_units(backtest_contracts, backtest_price, backtest_days)
+    backtest_products = split_to_products(backtest_known, sales, stores, products, as_of=cutoff)
+    backtest_contract_stores = classify_contracts(backtest_contracts, backtest_price).query("contributes")["store_id"].unique()
+    b2b_metrics = backtest_b2b_metrics(test, backtest_products, backtest_contract_stores)
+    # Stores without contracts must not change: the total equals the retail forecast for every one of their rows
+    guard = append_b2b_columns(test.rename(columns={"forecast": "forecast_units"}), backtest_products)
+    assert no_contract_violations(guard, backtest_contract_stores) == 0, "a store without contracts got B2B units"
+    metrics.update(b2b_metrics)
 
     mlflow.log_params({**DEFAULT_PARAMS, "horizon_days": HORIZON, "cutoff": str(cutoff.date()),
                        "quantiles": ",".join(str(q) for q in QUANTILES)})
@@ -219,9 +248,35 @@ future["forecast_p10"], future["forecast_p90"] = enforce_interval(
 forecast = future[["sale_date", "store_id", "product_id", "category", "region", "discount_pct",
                    "forecast_units", "forecast_p10", "forecast_p90"]].copy()
 forecast["sale_date"] = forecast["sale_date"].dt.date
+
+# Known B2B demand: a separate line next to the retail forecast (retail columns are not touched)
+last_sale_day = pd.Timestamp(sales["sale_date"].max())
+live_price = category_avg_price(sales_by_category, products, as_of=last_sale_day)
+live_known = b2b_daily_units(contracts, live_price, sorted(future["sale_date"].unique()))
+forecast = append_b2b_columns(forecast, split_to_products(live_known, sales, stores, products, as_of=last_sale_day))
 forecast["model_version"] = int(scoring_version)
 forecast["created_at"] = datetime.now(timezone.utc)
 forecast["run_id"] = run.info.run_id  # MLflow run of the final training: ties every forecast row to its run
+
+# Known units per store, category and day: the next 28 days (all contracts today) and the 28 backtest days (contracts known at the cutoff)
+KNOWN_UNITS_SCHEMA = "store_id STRING, category STRING, sale_date DATE, b2b_units DOUBLE, contract_count INT, run_id STRING"
+known_units = pd.concat([backtest_known, live_known], ignore_index=True)
+known_units["sale_date"] = known_units["sale_date"].dt.date
+known_units["contract_count"] = known_units["contract_count"].astype("int32")
+known_units["run_id"] = run.info.run_id
+(spark.createDataFrame(known_units[["store_id", "category", "sale_date", "b2b_units", "contract_count", "run_id"]], schema=KNOWN_UNITS_SCHEMA)
+    .write.mode("overwrite").option("overwriteSchema", "true")
+    .saveAsTable(fq("gold_b2b_known_units")))
+
+# Contracts per data-quality reason, blocking or not (zero units for a blocked contract)
+quality = contract_quality(classify_contracts(contracts, live_price))
+quality["contracts"] = quality["contracts"].astype("int32")
+quality["run_id"] = run.info.run_id
+quality["created_at"] = datetime.now(timezone.utc)
+(spark.createDataFrame(quality, schema="reason STRING, contracts INT, run_id STRING, created_at TIMESTAMP")
+    .write.mode("overwrite").option("overwriteSchema", "true")
+    .saveAsTable(fq("gold_b2b_quality")))
+display(spark.table(fq("gold_b2b_quality")))
 
 # Latest forecast only: this is the table the dashboard and Genie read.
 (spark.createDataFrame(forecast)
@@ -234,7 +289,7 @@ forecast["run_id"] = run.info.run_id  # MLflow run of the final training: ties e
 
 spark.sql(f"COMMENT ON TABLE {fq('gold_demand_forecast')} IS "
           f"'Daily unit forecast per store and product for the next {HORIZON} days, from model {MODEL_NAME} version {scoring_version}'")
-display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecast_units"))
+display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecast_units", "b2b_units", "forecast_total"))
 
 # COMMAND ----------
 

@@ -10,3 +10,8 @@
 {"id": 10, "name": "S10 Salta Alto", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
 {"id": 11, "name": "S11 Neuquen Paseo", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
 {"id": 12, "name": "S12 Mar del Plata Costa", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 13, "name": "Cat: Beverages", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 14, "name": "Cat: Snacks", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 15, "name": "Cat: Dairy", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 16, "name": "Cat: Household", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}
+{"id": 17, "name": "Cat: Personal Care", "write_date": "2026-12-11 17:43:41", "_extracted_at": "2026-12-11T17:44:01.217178+00:00"}

@@ -10,3 +10,7 @@ Scenario (two weekly snapshots, 2026-12-11 and 2026-12-18):
 - company 10: present; 11: deleted; 12: archived (kept).
 
 Tests copy this folder and add or remove snapshot files for their own scenario.
+
+F5 additions: opportunity 1 (latest version) carries tags 1 (`S04 Nueva Cordoba`) and 2 (`Cat: Dairy`) and
+`x_contract_start` 2026-12-10; the other opportunities have no start date. Tags 3 to 5 (`Cat: Snacks`,
+`S05 Other Store`, `Priority customer`) are for tests that build their own opportunities.

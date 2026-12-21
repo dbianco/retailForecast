@@ -4,7 +4,7 @@ from sql_harness import FIXTURES, PIPELINE_SQL, build_database, split_statements
 EXPECTED_TABLES = {
     "bronze_odoo_crm_lead", "bronze_odoo_res_partner", "bronze_odoo_id_snapshots", "crm_latest_snapshot",
     "silver_crm_opportunities", "dim_crm_tag", "dim_crm_industry", "dim_crm_customer",
-    "gold_crm_opportunities", "gold_store_b2b_monthly", "gold_crm_deleted_records",
+    "gold_crm_opportunities", "gold_store_b2b_monthly", "gold_crm_deleted_records", "gold_b2b_contracts",
 }
 
 

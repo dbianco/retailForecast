@@ -48,7 +48,8 @@ def _strip_constraints(statement: str) -> str:
 
 
 def adapt(statement: str, fixtures: Path = FIXTURES) -> str:
-    s = re.sub(r"CREATE OR REFRESH (STREAMING TABLE|MATERIALIZED VIEW)", "CREATE TABLE", statement)
+    s = statement.replace("${catalog}", "workspace").replace("${schema}", "retail_demo")  # bundle variables
+    s = re.sub(r"CREATE OR REFRESH (STREAMING TABLE|MATERIALIZED VIEW)", "CREATE TABLE", s)
     s = _strip_constraints(s)
     s = re.sub(r"\bCOMMENT\s+'[^']*'", "", s)
     s = re.sub(r"(STREAM\s+)?read_files\(\s*('([^']+)')[^)]*\)", lambda m: _read_files(m.group(3), fixtures), s, flags=re.S)
