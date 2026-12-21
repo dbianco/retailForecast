@@ -222,8 +222,19 @@ Closes the deferred task from F4 (`specs/004-forecast-prediction-intervals/tasks
 
 **Known follow-ups surfaced by this dry-run** (not in scope for F4):
 
-- The `demand_forecast` notebook reports SUCCESS but does not set the three `@champion` aliases on a fresh workspace (version tags are set, then the promotion block silently no-ops; the aliases in this dry-run were set via the UC alias API after the fact). Likely a Free-Edition / serverless-job quirk around `MlflowClient().set_registered_model_alias` on first run. Opens a follow-up on the forecast notebook.
-- The bundle self-seeds schema, volume and sales CSVs (PR #7), but the CRM pipeline (F3 + F5) also reads `/Volumes/workspace/retail_demo/raw/odoo/<model>/` and `/Volumes/.../odoo/ids_*/`; on a fresh workspace those remain empty and the bundle run fails in `refresh_pipeline`. The dry-run worked around it by uploading `data/odoo/` and synthesising `ids_crm_lead/`, `ids_res_partner/` snapshots. Opens a follow-up on `databricks.yml` to add an Odoo-seed task mirroring the shape of `seed_data`.
+- The `demand_forecast` notebook reports SUCCESS but does not set the three `@champion` aliases on a fresh workspace (version tags are set, then the promotion block silently no-ops; the aliases in this dry-run were set via the UC alias API after the fact). Likely a Free-Edition / serverless-job quirk around `MlflowClient().set_registered_model_alias` on first run. **Closed by PR #11** (`fix/champion-alias-promotion`): the notebook now sets `@champion` through the UC alias REST API directly and verifies it stuck.
+- The bundle self-seeds schema, volume and sales CSVs (PR #7), but the CRM pipeline (F3 + F5) also reads `/Volumes/workspace/retail_demo/raw/odoo/<model>/` and `/Volumes/.../odoo/ids_*/`; on a fresh workspace those remain empty and the bundle run fails in `refresh_pipeline`. The dry-run worked around it by uploading `data/odoo/` and synthesising `ids_crm_lead/`, `ids_res_partner/` snapshots. **Closed by PR #10** (`fix/bundle-crm-seed`): new `seed_odoo` task in the bundle, parallel to `seed_data`, copies `data/odoo/` into the volume and synthesises the two id snapshots from the just-uploaded CRM JSONL.
+
+### Follow-up dry-run — 2026-12-21
+
+After PR #10 and PR #11 merged, the two manual workarounds were removed from the workspace (the two `ids_*/` folders deleted, `@champion` cleared on all three models) and `databricks bundle run retail_daily --target dev` was re-run to prove the full chain reaches green without any hand-holding.
+
+- **End-to-end runtime**: 5 min 36 s with the four seed/forecast tasks plus `refresh_pipeline` (`seed_data` and `seed_odoo` fan out from `setup_schema` in parallel, so the extra task adds ~25 s).
+- **F4 gates preserved**: `interval_coverage = 0.793` on the backtest, ordering invariant still holds on every one of the 13 440 forecast rows.
+- **`@champion` set by the notebook** (PR #11): `demand_forecast@champion → v2` with `backtest_wape=0.339280`, `demand_forecast_p10@champion → v2` and `demand_forecast_p90@champion → v2` with matching `paired_point_version=2`. No post-run API call needed.
+- **CRM volume seeded by the bundle** (PR #10): `seed_odoo` recreated `ids_crm_lead/crm_lead_ids_seed.jsonl` and `ids_res_partner/res_partner_ids_seed.jsonl`, and overwrote the eight Odoo model folders in place; `refresh_pipeline` resolved every bronze/dim CRM flow.
+
+With both follow-ups closed, a fresh clone against a fresh workspace now goes from `databricks bundle deploy --target dev` to `databricks bundle run retail_daily --target dev` to a populated gold layer with no intermediate step.
 
 ## Files and next steps
 
