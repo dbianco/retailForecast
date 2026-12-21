@@ -298,10 +298,38 @@ display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecas
 
 # COMMAND ----------
 
+# MlflowClient().set_registered_model_alias was observed to report
+# success from a Free-Edition serverless job while leaving the alias
+# unset (F4 T026 dry-run on 2026-12-21: the three tables and the
+# backtest completed, backtest_wape and paired_point_version tags were
+# written, but no @champion alias stuck on any of the three models and
+# no exception reached the notebook). Call the UC REST API directly and
+# verify, so a silent regression surfaces instead of writing a forecast
+# table that the dashboard cannot resolve via @champion.
+from databricks.sdk import WorkspaceClient
+_workspace = WorkspaceClient()
+
+
+def set_champion(name: str, model_version: int) -> None:
+    _workspace.api_client.do(
+        "PUT",
+        f"/api/2.1/unity-catalog/models/{name}/aliases/champion",
+        body={"version_num": int(model_version)},
+    )
+    resolved = _workspace.api_client.do(
+        "GET", f"/api/2.1/unity-catalog/models/{name}/aliases/champion"
+    )
+    actual = int(resolved.get("version"))
+    if actual != int(model_version):
+        raise RuntimeError(
+            f"Expected {name}@champion -> v{model_version}, got v{actual} after PUT"
+        )
+
+
 if promote:
-    client.set_registered_model_alias(MODEL_NAME, "champion", version)
+    set_champion(MODEL_NAME, version)
     for q, name in QUANTILE_MODEL_NAMES.items():
-        client.set_registered_model_alias(name, "champion", quantile_versions[q])
+        set_champion(name, quantile_versions[q])
     print(f"{MODEL_NAME} version {version} and its p10/p90 models are now @champion")
 else:
     print(f"{MODEL_NAME} version {version} registered but not promoted; @champion stays on version {scoring_version}")
