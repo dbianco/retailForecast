@@ -21,6 +21,8 @@ Hard deletes in Odoo are not captured (only archived records are); see the desig
 from __future__ import annotations
 
 import argparse
+import sys
+import time
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,37 +91,47 @@ def main():
 
     odoo = OdooClient()
     state_path = Path(args.state)
-    state = {} if args.full or not state_path.exists() else json.loads(state_path.read_text())
-    run_ts = datetime.now(timezone.utc)
-    stamp = run_ts.strftime("%Y%m%dT%H%M%SZ")
-    written = []
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    upload = None
+    if args.volume:
+        from databricks.sdk import WorkspaceClient
+        upload = WorkspaceClient().files.upload
+    run(odoo, args, state, upload)
 
+
+def run(odoo, args, state, upload):
+    started = datetime.now(timezone.utc)
+    stamp = started.strftime("%Y%m%dT%H%M%S%fZ")
     for model in MODELS:
-        rows = list(extract_model(odoo, model, state.get(model)))
-        if not rows:
-            print(f"{model:22s} no changes")
-            continue
-        folder = model.replace(".", "_")
-        path = Path(args.out) / "odoo" / folder / f"{folder}_{stamp}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w") as fh:
-            for r in rows:
-                r["_extracted_at"] = run_ts.isoformat()
-                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
-        state[model] = max(r["write_date"] for r in rows if r.get("write_date"))
-        written.append((path, f"odoo/{folder}/{path.name}"))
-        print(f"{model:22s} {len(rows):5d} records -> {path}")
-
-    if args.volume and written:
-        from databricks.sdk import WorkspaceClient  # pip install databricks-sdk; auth via `databricks auth login`
-
-        w = WorkspaceClient()
-        for local, rel in written:
-            with local.open("rb") as fh:
-                w.files.upload(f"{args.volume.rstrip('/')}/{rel}", fh, overwrite=True)
-        print(f"Uploaded {len(written)} files to {args.volume}/odoo/")
-
-    state_path.write_text(json.dumps(state, indent=2))
+        start = time.monotonic()
+        log = dict(model=model, records=0, file=None, upload="skipped")
+        try:
+            rows = list(extract_model(odoo, model, None if args.full else state.get(model)))
+            log["records"] = len(rows)
+            if not rows:
+                continue
+            folder = model.replace(".", "_")
+            rel = f"odoo/{folder}/{folder}_{stamp}.jsonl"
+            path = Path(args.out) / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("w", encoding="utf-8") as fh:
+                for row in rows:
+                    print(json.dumps(dict(row, _extracted_at=started.isoformat())), file=fh)
+            log["file"] = rel
+            if upload:
+                log["upload"] = "failed"
+                with path.open("rb") as fh:
+                    upload(f"{args.volume.rstrip('/')}/{rel}", fh, overwrite=False)
+                log["upload"] = "ok"
+                updated = {**state, model: max(r["write_date"] for r in rows)}
+                target = Path(args.state)
+                tmp = target.with_suffix(".tmp")
+                tmp.write_text(json.dumps(updated))
+                tmp.replace(target)
+                state.update(updated)
+        finally:
+            log["duration_s"] = time.monotonic() - start
+            print(json.dumps(log), file=sys.stderr)
 
 
 if __name__ == "__main__":

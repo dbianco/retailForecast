@@ -13,6 +13,9 @@ Configuration comes from environment variables (or a .env file next to this scri
 from __future__ import annotations
 
 import os
+import time
+import json
+import sys
 from pathlib import Path
 
 import requests
@@ -46,14 +49,25 @@ class OdooClient:
         })
 
     def call(self, model: str, method: str, **kwargs):
-        resp = self.session.post(f"{self.url}/json/2/{model}/{method}", json=kwargs, timeout=self.timeout)
-        if resp.status_code >= 400:
+        # Only replay reads: a timed-out create may already have committed.
+        attempts = 4 if method in {"search", "search_read", "fields_get", "read"} else 1
+        for attempt in range(attempts):
             try:
-                detail = resp.json().get("message", resp.text)
-            except ValueError:
-                detail = resp.text
-            raise RuntimeError(f"{model}.{method} failed ({resp.status_code}): {detail[:500]}")
-        return resp.json()
+                response = self.session.post(f"{self.url}/json/2/{model}/{method}",
+                                             json=kwargs, timeout=self.timeout, allow_redirects=False)
+                status = response.status_code
+                if 200 <= status < 300:
+                    return response.json()
+                transient = status == 429 or 500 <= status < 600
+            except requests.Timeout:
+                status, transient = "timeout", True
+            except (requests.RequestException, ValueError):
+                status, transient = "invalid response", False
+            if not transient or attempt + 1 == attempts:
+                raise RuntimeError(f"{model}.{method} failed ({status})")
+            delay = 2 ** attempt
+            print(json.dumps(dict(model=model, event="retry", status=status, delay=delay)), file=sys.stderr)
+            time.sleep(delay)
 
     # Convenience wrappers
     def search_read(self, model: str, domain=None, fields=None, **kw):
