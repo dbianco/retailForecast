@@ -1,6 +1,6 @@
 # Retail Forecast · F1–F10 integration notes
 
-This branch is a development exercise based on main. The first Claude specification review requested changes. The revised specification has not yet received a second verdict. Local results are separate from workspace acceptance.
+This branch is a development exercise based on main. The first specification review requested changes. The revised specification has not yet received a second verdict. Local results are separate from workspace acceptance.
 
 ## Reproduce the checks
 
