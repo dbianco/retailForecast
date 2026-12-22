@@ -1,0 +1,97 @@
+# F13 observability core (observability/local/README.md):
+#   docker compose -f observability/local/compose.yml up -d
+# Settings and secrets come from observability/local/.env (copy .env.example). Every published port binds 127.0.0.1.
+name: retail-observability
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # An instant query must not answer with an old value (FR-009), for example after the stack was restarted.
+      - --query.lookback-delta=15s
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./prometheus/rules_test.yml:/etc/prometheus/rules_test.yml:ro
+      - prometheus_data:/prometheus
+    configs:
+      - source: adapter_targets
+        target: /etc/prometheus/targets/adapter.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in observability/local/.env}
+      # Viewing needs no login; the port is bound to loopback only.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/retail-core.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+
+  lag-exporter:
+    build: ./exporters
+    container_name: retail-lag-exporter
+    environment:
+      LAG_SOURCE: ${LAG_SOURCE:-local}
+      LAG_INTERVAL_SECONDS: ${LAG_INTERVAL_SECONDS:-}
+      RECONCILIATION_INTERVAL_SECONDS: ${RECONCILIATION_INTERVAL_SECONDS:-}
+      KAFKA_DOCKER_PORT: ${KAFKA_DOCKER_PORT:-9094}
+      KAFKA_TOPIC_SALES: ${KAFKA_TOPIC_SALES:-}
+      STREAM_DIR: /stream
+      DATABRICKS_HOST: ${DATABRICKS_HOST:-}
+      DATABRICKS_CLIENT_ID: ${DATABRICKS_CLIENT_ID:-}
+      DATABRICKS_CLIENT_SECRET: ${DATABRICKS_CLIENT_SECRET:-}
+      WAREHOUSE_ID: ${WAREHOUSE_ID:-}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-}
+      KAFKA_API_KEY: ${KAFKA_API_KEY:-}
+      KAFKA_API_SECRET: ${KAFKA_API_SECRET:-}
+      SCHEMA_REGISTRY_URL: ${SCHEMA_REGISTRY_URL:-}
+      SCHEMA_REGISTRY_API_KEY: ${SCHEMA_REGISTRY_API_KEY:-}
+      SCHEMA_REGISTRY_API_SECRET: ${SCHEMA_REGISTRY_API_SECRET:-}
+    volumes:
+      - ../../src:/app/src:ro
+      - ${STREAM_DIR_HOST:-../../tmp/stream}:/stream:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    secrets:
+      - webhook_password
+
+  webhook:
+    build: ./receiver
+    environment:
+      WEBHOOK_PASSWORD: ${WEBHOOK_PASSWORD:?set WEBHOOK_PASSWORD in observability/local/.env}
+
+configs:
+  # Prometheus does not expand variables in scrape targets, so compose writes the adapter's target file (research R11).
+  adapter_targets:
+    content: |
+      [{"targets": ["host.docker.internal:${ADAPTER_METRICS_PORT:-9404}"]}]
+
+volumes:
+  prometheus_data:
+  grafana_data:
+
+secrets:
+  webhook_password:
+    environment: WEBHOOK_PASSWORD

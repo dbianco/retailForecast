@@ -1,0 +1,65 @@
+# promtool test rules (quickstart, "Automated"): the one alert on offset age.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 5s
+
+tests:
+  # Above 300 s it fires at once; there is no pending time.
+  - interval: 5s
+    input_series:
+      - series: 'retail_stream_newest_record_age_seconds{source="local"}'
+        values: '295 300 301 302'
+    alert_rule_test:
+      - eval_time: 5s # exactly 300
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts: []
+      - eval_time: 10s
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts:
+          - exp_labels: {severity: warning, source: local}
+            exp_annotations: {value: "301"}
+
+  # It resolves when the age falls.
+  - interval: 5s
+    input_series:
+      - series: 'retail_stream_newest_record_age_seconds{source="local"}'
+        values: '400 400 12'
+    alert_rule_test:
+      - eval_time: 5s
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts:
+          - exp_labels: {severity: warning, source: local}
+            exp_annotations: {value: "400"}
+      - eval_time: 10s
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts: []
+
+  # An age that disappears is unknown: no alert, and a firing one resolves.
+  - interval: 5s
+    input_series:
+      - series: 'retail_stream_newest_record_age_seconds{source="local"}'
+        values: '400 stale'
+    alert_rule_test:
+      - eval_time: 0s
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts:
+          - exp_labels: {severity: warning, source: local}
+            exp_annotations: {value: "400"}
+      - eval_time: 10s
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts: []
+
+  # Never measured, and the reconciliation signal never feeds the rule.
+  - interval: 5s
+    input_series:
+      - series: 'retail_reconciliation_units_delta'
+        values: '100000 100000'
+      - series: 'retail_reconciliation_bad_rows'
+        values: '500 500'
+      - series: 'retail_stream_records_waiting{source="local"}'
+        values: '100000 100000'
+    alert_rule_test:
+      - eval_time: 5s
+        alertname: retail_stream_lag_exceeds_5m
+        exp_alerts: []

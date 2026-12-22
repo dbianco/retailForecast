@@ -35,3 +35,6 @@ adapter:
   kafka-api-secret: "${KAFKA_API_SECRET:}"
   schema-registry-api-key: "${SCHEMA_REGISTRY_API_KEY:}"
   schema-registry-api-secret: "${SCHEMA_REGISTRY_API_SECRET:}"
+  metrics-port: "${ADAPTER_METRICS_PORT:}"
+  metrics-address: "${ADAPTER_METRICS_ADDRESS:}"
+  metrics-linger-seconds: "${ADAPTER_METRICS_LINGER_SECONDS:}"

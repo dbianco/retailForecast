@@ -28,6 +28,9 @@ variables:
     default: retail_demo
   stream_service_principal:
     description: Application id of the service principal the stream pipeline runs as
+  observer_principal_id:
+    description: Application id of retail-stream-observer (F13), used only by the job grant_observer
+    default: ""
 
 resources:
   pipelines:
@@ -60,6 +63,18 @@ resources:
             base_parameters:
               catalog: ${var.catalog}
               schema: ${var.schema}
+
+    # On demand, after stream_reconciliation (F13): the grants of the observer principal. Fails when the id is not set.
+    grant_observer:
+      name: retail-stream-grant-observer
+      tasks:
+        - task_key: observer_grants
+          notebook_task:
+            notebook_path: ../src/01d_stream_observer_grants.sql
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              observer_principal_id: ${var.observer_principal_id}
 
 targets:
   dev:

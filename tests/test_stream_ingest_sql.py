@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 from sql_harness import (
+    ACCESS_SQL,
     RETAIL_PIPELINE_SQL,
     STREAM_RECONCILIATION_SQL,
     build_stream_reconciliation_db,
@@ -177,10 +178,67 @@ def test_the_bronze_table_is_granted_to_hq_only_before_any_view_is_created():
     assert grant.endswith("TO `retail-hq`")
 
 
-def test_the_views_are_granted_after_the_region_filter_rule():
+def _seven_groups() -> set[str]:
+    """``retail-hq`` and the six region groups named by ``05_access_control.sql``."""
+    regions = re.search(r"\(([a-z]+(?:, [a-z]+)+)\) sees its region", ACCESS_SQL.read_text()).group(1).split(", ")
+    assert len(regions) == 6
+    return {"retail-hq", *(f"retail-region-{region}" for region in regions)}
+
+
+CHAIN_WIDE_VIEWS = ("v_sales_stream_status", "v_stream_reconciliation_health")
+
+
+def test_the_filtered_view_keeps_its_grant():
     assert only(_grants("v_sales_batch_vs_stream")).endswith("TO `account users`")
-    assert only(_grants("v_sales_stream_status")).endswith("TO `retail-hq`")
-    assert not [s for s in _statements() if s.startswith("GRANT") and "retail-region" in s]
+
+
+@pytest.mark.parametrize("view", CHAIN_WIDE_VIEWS)
+def test_the_chain_wide_views_are_granted_to_the_seven_retail_groups_one_grant_each(view):
+    principals = [re.fullmatch(r"GRANT SELECT ON VIEW \w+ TO `([^`]+)`", s).group(1) for s in _grants(view)]
+
+    assert sorted(principals) == sorted(_seven_groups())
+
+
+def test_no_other_object_is_granted_to_a_region_group():
+    chain_wide = [s for view in CHAIN_WIDE_VIEWS for s in _grants(view)]
+
+    assert not [s for s in _statements() if s.startswith("GRANT") and "retail-region" in s and s not in chain_wide]
+
+
+def test_the_comparison_view_has_the_columns_of_before():
+    con = build_stream_reconciliation_db([event()], [sale(2, 20.0)], STORES, BRONZE_COLUMNS)
+
+    columns = [row[0] for row in con.execute("DESCRIBE v_sales_batch_vs_stream").fetchall()]
+
+    assert columns == [
+        "business_date", "store_id", "product_id", "region", "batch_units", "stream_units", "units_diff",
+        "batch_net_revenue", "stream_net_revenue", "net_revenue_diff", "batch_rows", "is_bad"]
+
+
+HEALTH_COLUMNS = ["sale_date", "bad_row_count", "total_batch_units", "total_stream_units", "total_units_delta",
+                  "total_net_revenue_delta", "missing_in_stream_count"]
+
+
+def health(events, sales, groups=("retail-hq",)) -> list[tuple]:
+    con = build_stream_reconciliation_db(events, sales, STORES, BRONZE_COLUMNS)
+    set_groups(con, groups)
+    result = con.execute("SELECT * FROM v_stream_reconciliation_health ORDER BY sale_date")
+    assert [column[0] for column in result.description] == HEALTH_COLUMNS
+    return [(row[0], *(int(row[1]), int(row[2]), int(row[3]), int(row[4]), float(row[5]), int(row[6])))
+            for row in result.fetchall()]
+
+
+@pytest.mark.parametrize("groups", [("retail-hq",), ("retail-region-centro",), ()])
+def test_the_health_view_is_the_same_for_any_group_and_opposite_differences_do_not_cancel(groups):
+    next_day = dt.date(2026, 11, 27)
+    events = [event("b1", qty=3), event("b2", store="S02", qty=1), event("b3", day=next_day)]
+    sales = [sale(2, 20.0), sale(2, 20.0, store="S02"), sale(4, 40.0, product="P009"), sale(2, 20.0, day=next_day)]
+
+    assert health(events, sales, groups) == [(DAY, 3, 8, 4, 1 + 1 + 4, 60.0, 1), (next_day, 0, 2, 2, 0, 0.0, 0)]
+
+
+def test_the_health_view_of_an_empty_stream_has_no_rows():
+    assert health([], [sale(2, 20.0)]) == []
 
 
 @pytest.mark.parametrize("text", [

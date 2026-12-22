@@ -1,0 +1,9 @@
+# The only alert (specs/013-observability-core/contracts/alert.md). Offset age only: the reconciliation signal does not
+# feed it, and an absent age is unknown, so it neither fires nor stays firing. No pending time.
+groups:
+  - name: stream
+    rules:
+      - alert: retail_stream_lag_exceeds_5m
+        expr: retail_stream_newest_record_age_seconds > 300
+        labels: {severity: warning}
+        annotations: {value: "{{ $value }}"}

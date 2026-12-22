@@ -34,6 +34,14 @@ docker compose -f docker-compose.kafka.yml up -d --wait
 make f12-it
 ```
 
+The observability tests (`tests/observability/`, F13) run with the rest and need no broker, Docker or Spark; the adapter's
+metrics endpoint is tested by `./gradlew :pos-adapter:test`. CI does not run the alert rule tests: run them after changing
+`observability/local/prometheus/`, with `observability/local/.env` present:
+
+```bash
+docker compose -f observability/local/compose.yml run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/rules_test.yml
+```
+
 `bundle-validate` also validates the dashboard resource (`src/dashboards/retail_sales_demand.lvdash.json`), and
 `tests/test_dashboard_definition.py` runs in the `test` job: it checks the file and that its datasets match
 `src/03_dashboard_queries.sql`.

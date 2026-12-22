@@ -1,0 +1,5 @@
+# Lag exporter image (F13). prometheus-client is pinned in requirements-test.txt too.
+prometheus-client==0.27.0
+# No extras: the exporter reads broker offsets only, not the Schema Registry.
+confluent-kafka==2.16.2
+databricks-sdk==0.180.0
