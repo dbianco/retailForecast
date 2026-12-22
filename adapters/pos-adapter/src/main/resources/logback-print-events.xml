@@ -1,0 +1,14 @@
+<configuration>
+    <!-- For the printEvents task only; the adapter's logging is configured by Spring Boot (application.yml). -->
+    <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+        <target>System.err</target>
+        <encoder>
+            <pattern>%level %logger{0}: %msg%n</pattern>
+        </encoder>
+    </appender>
+    <!-- An unreachable broker is reported once by PrintEvents itself. -->
+    <logger name="org.apache.kafka.clients.NetworkClient" level="ERROR"/>
+    <root level="WARN">
+        <appender-ref ref="STDERR"/>
+    </root>
+</configuration>

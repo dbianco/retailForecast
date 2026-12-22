@@ -1,7 +1,12 @@
 # Contributing
 
-Every pull request to `main` runs three independent checks in GitHub Actions
-(`.github/workflows/ci.yml`): `lint`, `test` and `bundle-validate`.
+Every pull request to `main` runs independent checks in GitHub Actions
+(`.github/workflows/ci.yml`): `lint`, `test`, `odoo`, `adapter` and `bundle-validate`.
+
+`adapter` runs the point-of-sale adapter's JVM unit tests (`./gradlew :pos-adapter:test`, no broker or credentials),
+including the check that `contracts/events/` stays backward compatible with the base commit; see
+[the adapter README](adapters/pos-adapter/README.md) to run that comparison locally. Making `adapter` a required check is
+a repository setting (below).
 
 ## Local checks
 
@@ -52,14 +57,14 @@ green run of the workflow on `main`; otherwise every PR is blocked by a check th
 
 1. GitHub: Settings, Branches, Add branch protection rule, branch name pattern `main`.
 2. Tick "Require status checks to pass before merging" and "Require branches to be up to date before merging".
-3. Add the checks `lint`, `test` and `bundle-validate`. The names must match the job names in `ci.yml`.
+3. Add the checks `lint`, `test`, `adapter` and `bundle-validate`. The names must match the job names in `ci.yml`.
 
 Or with the CLI (adjust `OWNER/REPO`):
 
 ```bash
 gh api -X PUT repos/OWNER/REPO/branches/main/protection --input - <<'JSON'
 {
-  "required_status_checks": {"strict": true, "contexts": ["lint", "test", "bundle-validate"]},
+  "required_status_checks": {"strict": true, "contexts": ["lint", "test", "adapter", "bundle-validate"]},
   "enforce_admins": false,
   "required_pull_request_reviews": null,
   "restrictions": null

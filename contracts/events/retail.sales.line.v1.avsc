@@ -1,0 +1,17 @@
+{
+  "type": "record",
+  "name": "SalesLine",
+  "namespace": "com.retailforecast.events.sales.v1",
+  "doc": "One product in one basket. A repeated (basket_id, product_id) pair is a duplicate.",
+  "fields": [
+    {"name": "store_id", "type": "string"},
+    {"name": "product_id", "type": "string"},
+    {"name": "basket_id", "type": "string", "doc": "Synthetic basket, one store and business day. Also the record key."},
+    {"name": "qty", "type": "int"},
+    {"name": "unit_price", "type": {"type": "bytes", "logicalType": "decimal", "precision": 10, "scale": 2},
+     "doc": "List price in USD, before discount."},
+    {"name": "discount_pct", "type": {"type": "bytes", "logicalType": "decimal", "precision": 5, "scale": 4},
+     "default": "\u0000", "doc": "Fraction of the list price; 0 when there is no promotion."},
+    {"name": "event_ts", "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "Synthetic, UTC."}
+  ]
+}
