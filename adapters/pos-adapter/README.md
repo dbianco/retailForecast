@@ -129,7 +129,8 @@ confluent environment create retail --governance-package essentials   # note the
 confluent environment use <env-id>
 confluent kafka cluster create retail --cloud aws --region us-east-2 --type basic   # note the lkc-... id
 confluent kafka cluster use <lkc-id>
-confluent kafka topic create retail.sales.line.v1 --partitions 6
+confluent kafka topic create retail.sales.line.v1 --partitions 6 \
+  --config message.timestamp.type=LogAppendTime      # broker receive time, so the stream ingest (F12) can report real lag
 confluent schema-registry cluster describe                             # note the lsrc-... id and the endpoint URL
 ```
 

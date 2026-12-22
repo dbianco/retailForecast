@@ -1,0 +1,5 @@
+# Stream ingest (F12): local Spark, the Kafka decoder and the workspace lag reader. CI does not install these.
+pyspark==4.3.0
+delta-spark==4.5.0
+confluent-kafka[avro,schemaregistry]==2.16.2
+databricks-sdk>=0.40,<1   # only for `make f12-lag SOURCE=workspace`
