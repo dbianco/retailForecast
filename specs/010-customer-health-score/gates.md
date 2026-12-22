@@ -16,3 +16,7 @@ Also not run: the database duplication commands of the README, and the run-time 
 companies).
 
 No write to the real database before G1 to G6 pass on a duplicate.
+
+## G5 blocked on Free Edition — 2026-12-22
+
+The Free Edition workspace used for F1-F6/F8 fails F7's G1 (see `specs/008-region-row-filters/gates.md`, "G1 attempted on Free Edition"), so `retail_can_see_any_region` does not resolve to the intended behaviour and the row filter on `gold_customer_health` cannot be verified. The F10 bundle redeploy does not run on this workspace; the table and its grant stay unapplied until the deploy moves to a Standard/Premium/Enterprise workspace. F10 code is correct against the DuckDB harness and the fake Odoo, but the pipeline-side gates (G5, G6) are deferred to the same event as F7's G1-G7.
