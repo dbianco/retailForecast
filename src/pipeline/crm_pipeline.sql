@@ -91,10 +91,14 @@ FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/crm_tag/', format => 'js
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_industry
-COMMENT 'Odoo contact tags used as the customer industry (Restaurant, Hotel, Cafe...)'
-AS SELECT id AS industry_id, name AS industry
-FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/res_partner_category/', format => 'json')
-QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
+COMMENT 'Odoo contact tags used as the customer industry (Restaurant, Hotel, Cafe...). Health tags are not industries'
+AS SELECT industry_id, industry
+FROM (
+  SELECT id AS industry_id, name AS industry
+  FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/res_partner_category/', format => 'json')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1
+) latest_category
+WHERE industry NOT IN ('Health: high', 'Health: medium', 'Health: low');   -- written back by odoo/odoo_writeback.py (F10)
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer (
   customer_id BIGINT,
@@ -108,9 +112,20 @@ CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer (
 )
 COMMENT 'Business customers from Odoo (companies), current version, with industry, email and the regions of their opportunities'
 WITH ROW FILTER ${catalog}.${schema}.retail_can_see_any_region ON (regions)
-AS WITH latest AS (
-  SELECT b.*
+AS WITH health_tags AS (
+  -- Ids of the health tags (F10). They sort before most industry names, so they are removed before the first tag is taken
+  SELECT collect_set(id) AS ids
+  FROM (
+    SELECT id, name
+    FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/res_partner_category/', format => 'json')
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1
+  ) latest_category
+  WHERE name IN ('Health: high', 'Health: medium', 'Health: low')
+),
+latest AS (
+  SELECT b.*, array_except(b.category_id, h.ids) AS industry_tag_ids
   FROM bronze_odoo_res_partner b
+  CROSS JOIN health_tags h
   LEFT JOIN crm_latest_snapshot ls ON ls.model = 'res.partner'
   LEFT JOIN bronze_odoo_id_snapshots si ON si.model = ls.model AND si.snapshot_at = ls.snapshot_at AND si.id = b.id
   WHERE ls.model IS NULL OR CAST(b.create_date AS TIMESTAMP) > ls.snapshot_at OR si.id IS NOT NULL
@@ -144,8 +159,108 @@ SELECT
   l.email,
   COALESCE(r.regions, array()) AS regions
 FROM latest l
-LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1)
+LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.industry_tag_ids, 1)
 LEFT JOIN customer_regions r ON r.customer_id = l.id;
+
+-- ============ GOLD: customer health score (F10) ============
+-- One row per company with at least one opportunity, written back to Odoo as a contact tag by odoo/odoo_writeback.py.
+-- One point for each of: won value in the recent window, open pipeline, a recent win rate equal to or above the previous one
+-- (both known, at least one above 0%), and a recent enough last won deal. Amounts are expected monthly contract values in USD
+-- and are never added to retail revenue. A row holds the company's totals over all regions; the filter decides who sees it.
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_customer_health
+COMMENT 'Health level (high, medium, low = at risk) per company with opportunities, with the figures that produce it. Amounts are expected monthly contract values in USD'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_any_region ON (regions)
+AS WITH params AS (
+  -- Every window and limit of the rule
+  SELECT
+    90 AS won_value_days,          -- won value counts opportunities closed this many days back
+    180 AS rate_window_days,       -- length of the recent and of the previous win rate window
+    180 AS last_won_max_days,      -- "won recently" means at most this many days ago
+    3 AS high_points,
+    2 AS medium_points
+),
+opportunities AS (
+  SELECT customer_id, status, active, expected_revenue, opened_at, closed_at
+  FROM silver_crm_opportunities
+  WHERE type = 'opportunity'
+),
+reference AS (
+  -- The latest opening or closing among all opportunities, so unchanged data gives unchanged scores
+  SELECT CAST(GREATEST(MAX(opened_at), MAX(closed_at)) AS DATE) AS as_of_date
+  FROM opportunities
+),
+dated AS (
+  SELECT
+    o.*,
+    r.as_of_date,
+    DATEDIFF(CAST(r.as_of_date AS DATE), CAST(o.closed_at AS DATE)) AS days_since_closed
+  FROM opportunities o
+  CROSS JOIN reference r
+),
+figures AS (
+  SELECT
+    d.customer_id,
+    d.as_of_date,
+    COALESCE(SUM(CASE WHEN d.status = 'won' AND d.days_since_closed < p.won_value_days THEN d.expected_revenue END), 0)
+      AS won_value_90d,
+    COALESCE(SUM(CASE WHEN d.status = 'pending' AND d.active THEN d.expected_revenue END), 0) AS open_pipeline_value,
+    COUNT_IF(d.status = 'won' AND d.days_since_closed < p.rate_window_days) AS won_recent,
+    COUNT_IF(d.status IN ('won', 'lost') AND d.days_since_closed < p.rate_window_days) AS decided_recent,
+    COUNT_IF(d.status = 'won' AND d.days_since_closed >= p.rate_window_days
+             AND d.days_since_closed < 2 * p.rate_window_days) AS won_previous,
+    COUNT_IF(d.status IN ('won', 'lost') AND d.days_since_closed >= p.rate_window_days
+             AND d.days_since_closed < 2 * p.rate_window_days) AS decided_previous,
+    MIN(CASE WHEN d.status = 'won' THEN d.days_since_closed END) AS days_since_last_won
+  FROM dated d
+  CROSS JOIN params p
+  GROUP BY d.customer_id, d.as_of_date
+),
+rates AS (
+  SELECT
+    f.*,
+    f.won_recent / NULLIF(f.decided_recent, 0) AS win_rate_recent,
+    f.won_previous / NULLIF(f.decided_previous, 0) AS win_rate_previous
+  FROM figures f
+),
+pointed AS (
+  SELECT
+    r.*,
+    CAST(
+      CASE WHEN r.won_value_90d > 0 THEN 1 ELSE 0 END
+      + CASE WHEN r.open_pipeline_value > 0 THEN 1 ELSE 0 END
+      -- A recent rate of 0% never earns the point: 0% against 0% is not a good sign
+      + CASE WHEN r.win_rate_recent >= r.win_rate_previous AND r.win_rate_recent > 0 THEN 1 ELSE 0 END
+      + CASE WHEN r.days_since_last_won <= p.last_won_max_days THEN 1 ELSE 0 END
+      AS INT) AS points
+  FROM rates r
+  CROSS JOIN params p
+)
+SELECT
+  c.customer_id,
+  c.customer_name,
+  s.won_value_90d,
+  s.open_pipeline_value,
+  s.win_rate_recent,
+  s.win_rate_previous,
+  CASE
+    WHEN s.win_rate_recent IS NULL OR s.win_rate_previous IS NULL THEN 'unknown'
+    WHEN s.win_rate_recent > s.win_rate_previous THEN 'up'
+    WHEN s.win_rate_recent < s.win_rate_previous THEN 'down'
+    ELSE 'flat'
+  END AS win_rate_trend,
+  CAST(s.days_since_last_won AS INT) AS days_since_last_won,
+  s.points,
+  CASE
+    WHEN s.points >= p.high_points THEN 'high'
+    WHEN s.points >= p.medium_points THEN 'medium'
+    ELSE 'low'
+  END AS health_level,
+  s.as_of_date,
+  c.regions
+FROM pointed s
+JOIN dim_crm_customer c ON c.customer_id = s.customer_id
+CROSS JOIN params p;
 
 -- ============ GOLD: CRM joined with the retail model ============
 

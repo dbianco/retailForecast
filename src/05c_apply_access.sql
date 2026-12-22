@@ -93,6 +93,7 @@ GRANT SELECT ON MATERIALIZED VIEW workspace.retail_demo.gold_crm_opportunities T
 GRANT SELECT ON MATERIALIZED VIEW workspace.retail_demo.gold_store_b2b_monthly TO `account users`;
 GRANT SELECT ON MATERIALIZED VIEW workspace.retail_demo.gold_b2b_contracts TO `account users`;
 GRANT SELECT ON MATERIALIZED VIEW workspace.retail_demo.dim_crm_customer TO `account users`;
+GRANT SELECT ON MATERIALIZED VIEW workspace.retail_demo.gold_customer_health TO `account users`;
 GRANT SELECT ON TABLE workspace.retail_demo.gold_demand_forecast TO `account users`;
 GRANT SELECT ON TABLE workspace.retail_demo.gold_demand_forecast_history TO `account users`;
 GRANT SELECT ON TABLE workspace.retail_demo.forecast_accuracy TO `account users`;

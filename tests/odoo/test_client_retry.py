@@ -67,10 +67,16 @@ def test_exhausted_retries_report_attempts_and_reason(make_client, sleeps):
     assert len(session.requests) == 5 and len(sleeps) == 4
 
 
-@pytest.mark.parametrize("status", [401, 403])
-def test_auth_errors_fail_at_once(make_client, sleeps, status):
-    client, session = make_client([FakeResponse(status, text="denied")])
+def test_401_fails_at_once_as_credentials(make_client, sleeps):
+    client, session = make_client([FakeResponse(401, text="denied")])
     with pytest.raises(OdooAuthError, match="credentials.*ODOO_API_KEY"):
+        client.call("m", "x")
+    assert len(session.requests) == 1 and sleeps == []
+
+
+def test_403_fails_at_once_as_refused_with_odoo_detail(make_client, sleeps):
+    client, session = make_client([FakeResponse(403, text="access rule prevents update")])
+    with pytest.raises(OdooAuthError, match="refused the request.*access rule"):
         client.call("m", "x")
     assert len(session.requests) == 1 and sleeps == []
 
@@ -116,3 +122,19 @@ def test_search_read_and_fields_get_use_the_call_path(make_client):
 def test_repr_hides_the_key(make_client):
     client, _ = make_client()
     assert "LEAKCHECK" not in repr(client)
+
+
+def test_write_sends_ids_and_vals_and_is_retried(make_client, sleeps):
+    client, session = make_client([FakeResponse(503), FakeResponse(200, True)])
+    assert client.write("res.partner", [7], {"category_id": [[4, 2]]}) is True
+    assert sleeps == [1.0]
+    assert session.requests[-1]["url"].endswith("/json/2/res.partner/write")
+    assert session.requests[-1]["json"] == {"ids": [7], "vals": {"category_id": [[4, 2]]}}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_auth_errors_carry_the_status(make_client, status):
+    client, _ = make_client([FakeResponse(status, text="denied")])
+    with pytest.raises(OdooAuthError) as info:
+        client.write("res.partner", [7], {})
+    assert info.value.status == status

@@ -1,10 +1,12 @@
 """Spike: the harness must load the CURRENT crm_pipeline.sql unchanged and give sensible rows."""
-from sql_harness import FIXTURES, PIPELINE_SQL, build_database, split_statements
+import duckdb
+from sql_harness import FIXTURES, PIPELINE_SQL, adapt, build_database, split_statements
 
 EXPECTED_TABLES = {
     "bronze_odoo_crm_lead", "bronze_odoo_res_partner", "bronze_odoo_id_snapshots", "crm_latest_snapshot",
     "silver_crm_opportunities", "dim_crm_tag", "dim_crm_industry", "dim_crm_customer",
     "gold_crm_opportunities", "gold_store_b2b_monthly", "gold_crm_deleted_records", "gold_b2b_contracts",
+    "gold_customer_health",
 }
 
 
@@ -28,3 +30,9 @@ def test_silver_dim_and_gold_return_fixture_rows():
     gold = con.execute("SELECT opportunity_id, industry, store_id FROM gold_crm_opportunities ORDER BY 1").fetchall()
     assert [g[0] for g in gold] == [1, 3, 4, 5]
     assert gold[0] == (1, "Restaurant", "S04")
+
+
+def test_array_except_keeps_the_order_and_treats_a_null_second_array_as_empty():
+    con = duckdb.connect(":memory:")
+    query = adapt("SELECT array_except(t.a, t.b) FROM (VALUES ([5, 1, 3], [1]), ([5, 1], NULL), (NULL, [1])) AS t(a, b)")
+    assert [r[0] for r in con.execute(query).fetchall()] == [[5, 3], [5, 1], None]

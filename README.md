@@ -107,6 +107,7 @@ In the pipeline, `bronze_odoo_id_snapshots` keeps every snapshot, `crm_latest_sn
 | Gold | gold\_crm\_opportunities | Materialized view | Each opportunity with industry, serving store, region, category (from the `Cat:` tag), start date, status (won, lost, open), weighted value and days to close |
 | Gold | gold\_b2b\_contracts | Materialized view | One row per won, active contract: store, category, monthly value, start date (the close date when the field is empty) and whether it is usable, with the reason when not |
 | Gold | gold\_store\_b2b\_monthly | Materialized view | Per store and month: retail revenue from gold\_daily\_sales next to B2B deals won, lost and their contract value |
+| Gold | gold\_customer\_health | Materialized view | One row per company with opportunities: the four health figures, points, level and the regions that may see it (see "Customer health score in Odoo") |
 
 The last table is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
 
@@ -124,7 +125,7 @@ Regional managers see only their own region's stores and B2B accounts, through U
 | Member of one or more region groups | Rows of those regions; customer email as `***` |
 | Any other account user | The filtered objects with zero rows; no access to the chain-wide objects |
 
-- **Filtered objects:** `dim_store`, `gold_daily_sales` (and so `sales_metrics`), `gold_crm_opportunities`, `gold_store_b2b_monthly`, `gold_b2b_contracts`, `dim_crm_customer`, `gold_demand_forecast`, `gold_demand_forecast_history`, `forecast_accuracy`, `gold_b2b_known_units` and `gold_stock_cover`. A row without a known region is visible to HQ only. A customer is visible to every region where it has an opportunity; one with none, to HQ only.
+- **Filtered objects:** `dim_store`, `gold_daily_sales` (and so `sales_metrics`), `gold_crm_opportunities`, `gold_store_b2b_monthly`, `gold_b2b_contracts`, `dim_crm_customer`, `gold_customer_health`, `gold_demand_forecast`, `gold_demand_forecast_history`, `forecast_accuracy`, `gold_b2b_known_units` and `gold_stock_cover`. A row without a known region is visible to HQ only. A customer is visible to every region where it has an opportunity; one with none, to HQ only.
 - **Chain-wide objects:** `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality` and `replenishment_params`. This is an accepted exposure: a regional user sees promotion lift averaged over all stores, including rows whose promotion ran in one region only (so those figures are that region's), and other regions' planned promotions.
 - **Not granted:** the raw volume, the bronze and silver tables, `crm_latest_snapshot`, `dim_crm_tag`, `dim_crm_industry` and `gold_crm_deleted_records`. The setup does not revoke anything: check that the test users have no inherited `SELECT` or `READ VOLUME` with `SHOW GRANTS ON CATALOG workspace`, `SHOW GRANTS ON SCHEMA workspace.retail_demo` and `SHOW GRANTS ON VOLUME workspace.retail_demo.raw`, and revoke it if they do.
 
@@ -161,6 +162,61 @@ Planners adjust the weekly forecast per store and category with a reason, and ap
 **Setup, once the gates pass.** Groups as in "Access control", with the deploying and job identity in `retail-hq`. Add the resources of [contracts/deployment-and-sync.md](specs/009-forecast-review-app/contracts/deployment-and-sync.md) to `databricks.yml`, then `databricks bundle deploy`, `databricks bundle run retail_daily` and `databricks bundle run forecast_review`. On Free Edition an app stops 24 hours after it starts: run the last command again.
 
 **How to verify.** Follow the "Workspace" checks of [quickstart.md](specs/009-forecast-review-app/quickstart.md) with non-admin users.
+
+## Customer health score in Odoo
+
+Each company with opportunities gets a health level in the lakehouse, and a script writes it back to Odoo as one contact tag (`Health: high`, `Health: medium` or `Health: low`), so a salesperson can filter the at-risk accounts where they already work. `low` means at risk. Design: [specs/010-customer-health-score](specs/010-customer-health-score/plan.md).
+
+**Status: not verified against a live Odoo or a Databricks workspace.** The SQL was checked in DuckDB and the scripts against fakes. Gates G1 to G6 of [research.md](specs/010-customer-health-score/research.md) have not been run: see [gates.md](specs/010-customer-health-score/gates.md). Do not write to a real database before they pass on a duplicate of it.
+
+**The rule** (`gold_customer_health`, materialized view in `src/pipeline/crm_pipeline.sql`; every window and limit is in its `params` block). One point for each of:
+
+| Point | Condition |
+| --- | --- |
+| Recent business | Won value in the last 90 days is above zero |
+| Open pipeline | The value of open, active opportunities is above zero |
+| Win rate holds | The win rate of the last 180 days is equal to or above that of the 180 days before, both are known and the recent one is above 0%. So 0% against 0% earns nothing: a company that has only ever lost is not rewarded for staying there |
+| Won recently | The last won deal is 180 days old or less |
+
+3 or 4 points are `high`, 2 `medium`, 0 or 1 `low`. All periods are counted back from the latest opening or closing date of any opportunity, not from today, so unchanged data gives unchanged scores. Records deleted in Odoo do not count; lost (archived) opportunities do. Amounts are expected monthly contract values and are never added to retail revenue. Health tags are never read as a company's industry.
+
+**Who sees what.** A region user sees a company when it has an opportunity in one of their regions, and then sees the company's **totals over all regions**, the same figures and level `retail-hq` sees. This is wider than the other regional tables, on purpose: the score is a company-wide signal. A company whose opportunities have no store is visible to HQ only. In Odoo the tags are visible to everyone who can see the contact.
+
+**The dedicated account.** The write-back uses its own user and key, never the extract's.
+
+1. Run `python odoo/setup_writeback.py` once with the administrator's `ODOO_API_KEY`. It creates, when absent, the three tags, the group `Health write-back` and its access rights (contacts: read and write; contact tags: read). No custom module.
+2. In Odoo, create an internal user and give it only the group `Health write-back` (Settings > Users & Companies > Groups > Health write-back > Users).
+3. Signed in as that user, create an API key and put it in `odoo/.env` as `ODOO_WRITEBACK_API_KEY`. Check how long a non-administrator's key lasts: it must cover your schedule.
+
+**What the account can still do** beyond changing health tags: edit any field of any contact, and read or do whatever every internal user can by default. It cannot create or delete contacts, create tags, change opportunities or manage users. Keep the key as you would any credential with write access to your customer data.
+
+**Test on a duplicate database first.** The score table holds the partner ids of the database the extract reads, so the test database must be a copy of it, not a freshly seeded one. The database manager page is disabled (`--no-database-list`), so copy the database and its filestore from `odoo/`:
+
+```bash
+docker compose stop odoo          # PostgreSQL cannot copy a database that is in use
+docker compose exec db createdb -U odoo -T retail_crm retail_crm_test
+docker compose run --rm --no-deps odoo cp -a /var/lib/odoo/filestore/retail_crm /var/lib/odoo/filestore/retail_crm_test
+docker compose start odoo
+```
+
+The copy keeps the users and API keys of the source. These commands have not been run as part of this feature.
+
+**Run it.** It needs `databricks auth login` with an identity in `retail-hq` (anything less is refused, because it would see only part of the table and remove the other companies' tags), a SQL warehouse id and `odoo/requirements.txt`.
+
+```bash
+python odoo/odoo_writeback.py --warehouse-id <id> --db retail_crm_test --dry-run   # lists the changes, writes nothing
+python odoo/odoo_writeback.py --warehouse-id <id> --db retail_crm_test
+```
+
+`DATABRICKS_WAREHOUSE_ID` replaces `--warehouse-id`; `--catalog` and `--schema` default to `workspace` and `retail_demo`. It writes only companies whose health tags differ, touches no other tag, and removes health tags from companies that no longer have a score. Events are JSON lines on stderr (`would_update`, `updated`, `skipped`, `failed`, `run_finished`); exit code 0 ok, 1 a company failed or a precondition stopped the run (empty or partial table, not `retail-hq`, missing tag), 2 credentials missing or rejected.
+
+**Schedule.** There is no job task in `databricks.yml`: Databricks Free Edition cannot reach a private Odoo, so the script runs where the extract runs, after the extract and the pipeline refresh. For example, with the extract at 05:30 and the refresh at 06:00:
+
+```cron
+30 7 * * * cd /path/to/retailForecast && .venv/bin/python odoo/odoo_writeback.py >> writeback.log 2>&1
+```
+
+**With a real Odoo, refresh the pipeline only, not the whole `retail_daily` job, then run `src/05c_apply_access.sql`.** The job's `seed_odoo` task copies the sample files of `data/odoo/` into the volume on every run, and sample ids mixed with real ones would tag the wrong companies. Make sure the volume holds only the extracts of the database you write to. The grant on `gold_customer_health` lives in `05c_apply_access.sql` and the pipeline alone does not re-apply it, so a pipeline-only refresh must be followed by a run of that script before the write-back reads the table.
 
 ## Stock cover and low-cover alert
 
@@ -326,6 +382,7 @@ The code and data in this repository:
 | odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
 | odoo/seed\_odoo\_crm.py | Loads synthetic B2B CRM data into Odoo through the JSON-2 API |
 | odoo/odoo\_extract.py, odoo/odoo\_client.py | Incremental extract to JSON Lines and upload to the volume |
+| odoo/odoo\_writeback.py, odoo/setup\_writeback.py | Write the customer health score back to Odoo as contact tags; one-time setup of the tags, group and rights |
 | genie/genie\_space\_setup.md | Genie space tables, instructions and sample questions |
 | databricks.yml | Optional bundle: pipeline with both source files and a daily job |
 | data/ | Pre-generated sales and inventory CSV files and an Odoo CRM extract |

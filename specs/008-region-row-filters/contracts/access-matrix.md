@@ -16,6 +16,7 @@ Nothing else is granted.
 | `gold_store_b2b_monthly` | pipeline | region filter | pipeline SQL |
 | `gold_b2b_contracts` | pipeline | region filter | pipeline SQL |
 | `dim_crm_customer` | pipeline | any-region filter, email mask | pipeline SQL |
+| `gold_customer_health` | pipeline | any-region filter | pipeline SQL |
 | `gold_demand_forecast` | notebook | region filter | `05c_apply_access.sql` |
 | `gold_demand_forecast_history` | notebook | region filter | `05c_apply_access.sql` |
 | `forecast_accuracy` | notebook | region filter | `05c_apply_access.sql` |

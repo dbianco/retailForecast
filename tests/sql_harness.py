@@ -6,7 +6,7 @@ The pipeline SQL targets Databricks, so each statement is adapted before it runs
   - ``_metadata.file_path`` becomes the DuckDB ``filename`` column
   - ``try_element_at(a, 1)`` becomes ``a[1]``, ``explode`` becomes ``unnest``, Spark ``DATEDIFF`` gets DuckDB's argument order
   - ``WITH ROW FILTER``, column ``MASK`` and the typed column list of a materialized view are removed
-  - ``collect_set``, ``array_sort``, ``array()`` and ``exists(arr, x -> ...)`` become their DuckDB equivalents
+  - ``collect_set``, ``array_sort``, ``array_except``, ``array()`` and ``exists(arr, x -> ...)`` become their DuckDB equivalents
 Everything else (``QUALIFY``, ``COUNT_IF``, ``GROUP BY ALL``) runs as written. Tables that the CRM file reads from the retail
 pipeline (``dim_store``, ``gold_daily_sales``) are created as small stubs.
 
@@ -81,6 +81,11 @@ def _translate_spark_functions(sql: str) -> str:
     sql = re.sub(r"\bcollect_set\(([\w.]+)\)", r"list(DISTINCT \1) FILTER (WHERE \1 IS NOT NULL)", sql)
     sql = sql.replace("array_sort(", "list_sort(")
     sql = re.sub(r"\barray\(\)", "[]", sql)
+    # Plain column references only; a NULL second array counts as empty (DuckDB ``list()`` over no rows is NULL)
+    sql = re.sub(
+        r"\barray_except\(([\w.]+),\s*([\w.]+)\)",
+        r"list_filter(\1, x -> NOT list_contains(COALESCE(\2, []), x))", sql,
+    )
     return _translate_exists(sql)
 
 
