@@ -42,7 +42,8 @@ from odoo_client import OdooAuthError, OdooClient, OdooError, OdooRetriesExhaust
 logger = logging.getLogger("odoo.extract")
 
 # model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments, and no personal
-# data nobody reads (no res.users logins, no partner emails). Every model here has a bronze or dim table in
+# data nobody reads (no res.users logins). The company email is the one contact field: dim_crm_customer masks it for users
+# outside retail-hq. Every model here has a bronze or dim table in
 # src/pipeline/crm_pipeline.sql; stage, team, lost reason and salesperson names travel as <field>_name columns of crm.lead.
 MODELS = {
     "crm.lead": ([["active", "in", [True, False]]], [
@@ -51,7 +52,7 @@ MODELS = {
         "city", "create_date", "write_date",
     ]),
     "res.partner": ([["is_company", "=", True], ["active", "in", [True, False]]], [
-        "name", "city", "country_id", "category_id", "active", "create_date", "write_date",
+        "name", "email", "city", "country_id", "category_id", "active", "create_date", "write_date",
     ]),
     "crm.tag": ([], ["name", "write_date"]),
     "res.partner.category": ([], ["name", "write_date"]),

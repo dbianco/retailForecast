@@ -8,3 +8,5 @@ requests==2.32.5
 pytest-cov==7.0.0
 # SQL tests (tests/sql_harness.py runs the pipeline SQL in DuckDB)
 duckdb==1.4.5
+# Access control tests read databricks.yml
+PyYAML==6.0.2

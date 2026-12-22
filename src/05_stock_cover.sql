@@ -9,6 +9,7 @@
 -- MAGIC - `gold_stock_cover`: one row per store and product at the latest inventory date. Cover is the stock divided by the
 -- MAGIC   average daily retail forecast over the horizon. The suggested order covers the lead-time demand plus a safety stock
 -- MAGIC   (p90 forecast minus the point forecast over the lead time), minus the stock on hand. B2B units are not included.
+-- MAGIC   Each user sees the stores of their own regions only (`retail_can_see_region`, from `05_access_control.sql`).
 
 -- COMMAND ----------
 
@@ -80,4 +81,6 @@ SELECT
   COALESCE(m.stock_on_hand / NULLIF(m.avg_daily_forecast, 0) < m.low_cover_threshold_days, FALSE) AS at_risk
 FROM measured m
 LEFT JOIN workspace.retail_demo.dim_store st ON st.store_id = m.store_id
-LEFT JOIN workspace.retail_demo.dim_product pr ON pr.product_id = m.product_id;
+LEFT JOIN workspace.retail_demo.dim_product pr ON pr.product_id = m.product_id
+-- Region-based access (F7): a view cannot carry a row filter, so the asker's regions are checked here
+WHERE workspace.retail_demo.retail_can_see_region(st.region);

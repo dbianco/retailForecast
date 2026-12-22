@@ -3,6 +3,7 @@
 -- Each extract holds the records changed since the previous one, so a record can appear in several files:
 -- silver keeps the latest version of each record (highest write_date, then latest extract).
 -- Odoo stores datetimes in UTC.
+-- Row filters and the email mask (F7) name functions that src/05_access_control.sql must create before the pipeline runs.
 
 -- ============ BRONZE: every extracted record version ============
 
@@ -21,7 +22,7 @@ AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
   '/Volumes/${catalog}/${schema}/raw/odoo/res_partner/',
   format => 'json',
-  schemaHints => 'id BIGINT, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
+  schemaHints => 'id BIGINT, email STRING, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
 );
 
 CREATE OR REFRESH STREAMING TABLE bronze_odoo_id_snapshots
@@ -95,8 +96,18 @@ AS SELECT id AS industry_id, name AS industry
 FROM read_files('/Volumes/${catalog}/${schema}/raw/odoo/res_partner_category/', format => 'json')
 QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
 
-CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer
-COMMENT 'Business customers from Odoo (companies), current version, with industry'
+CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer (
+  customer_id BIGINT,
+  customer_name STRING,
+  city STRING,
+  country STRING,
+  industry STRING,
+  active BOOLEAN,
+  email STRING MASK ${catalog}.${schema}.retail_mask_email,
+  regions ARRAY<STRING>
+)
+COMMENT 'Business customers from Odoo (companies), current version, with industry, email and the regions of their opportunities'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_any_region ON (regions)
 AS WITH latest AS (
   SELECT b.*
   FROM bronze_odoo_res_partner b
@@ -104,6 +115,24 @@ AS WITH latest AS (
   LEFT JOIN bronze_odoo_id_snapshots si ON si.model = ls.model AND si.snapshot_at = ls.snapshot_at AND si.id = b.id
   WHERE ls.model IS NULL OR CAST(b.create_date AS TIMESTAMP) > ls.snapshot_at OR si.id IS NOT NULL
   QUALIFY ROW_NUMBER() OVER (PARTITION BY b.id ORDER BY CAST(b.write_date AS TIMESTAMP) DESC, b._extracted_at DESC) = 1
+),
+opportunity_store AS (
+  -- The same store-tag rule as gold_crm_opportunities (which reads this table, so it cannot be read here)
+  SELECT x.opportunity_id, x.customer_id, MIN(t.store_id) AS store_id
+  FROM (
+    SELECT opportunity_id, customer_id, explode(tag_ids) AS tag_id
+    FROM silver_crm_opportunities
+    WHERE type = 'opportunity'
+  ) x
+  JOIN dim_crm_tag t ON t.tag_id = x.tag_id
+  WHERE t.store_id IS NOT NULL
+  GROUP BY x.opportunity_id, x.customer_id
+),
+customer_regions AS (
+  SELECT os.customer_id, array_sort(collect_set(st.region)) AS regions
+  FROM opportunity_store os
+  JOIN dim_store st ON os.store_id = st.store_id
+  GROUP BY os.customer_id
 )
 SELECT
   l.id AS customer_id,
@@ -111,14 +140,18 @@ SELECT
   l.city,
   l.country_id_name AS country,
   i.industry,
-  l.active
+  l.active,
+  l.email,
+  COALESCE(r.regions, array()) AS regions
 FROM latest l
-LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1);
+LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1)
+LEFT JOIN customer_regions r ON r.customer_id = l.id;
 
 -- ============ GOLD: CRM joined with the retail model ============
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_crm_opportunities
 COMMENT 'B2B opportunities from Odoo CRM with customer industry and the store and region that serve them. Amounts are expected monthly contract values in USD'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_region ON (region)
 AS WITH opportunity_store AS (
   -- An opportunity should carry one store tag. With several, MIN picks the first alphabetically (deterministic
   -- but arbitrary), so store_tag_count lets consumers see and exclude those rows instead of trusting the pick.
@@ -171,6 +204,7 @@ WHERE o.type = 'opportunity';
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_store_b2b_monthly
 COMMENT 'Per store and month: retail revenue from the point of sale next to B2B contracts won and lost in Odoo CRM'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_region ON (region)
 AS WITH retail AS (
   SELECT store_id, CAST(DATE_TRUNC('MONTH', sale_date) AS DATE) AS month, SUM(net_revenue) AS retail_revenue
   FROM gold_daily_sales
@@ -208,10 +242,12 @@ LEFT JOIN b2b b ON r.store_id = b.store_id AND r.month = b.month;
 
 CREATE OR REFRESH MATERIALIZED VIEW gold_b2b_contracts
 COMMENT 'Won and active B2B contracts with store, category, monthly value and start date (the close date when the start field is empty). usable = false rows carry the reason and never produce forecast units'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_region ON (region)
 AS SELECT
   opportunity_id,
   customer_id,
   store_id,
+  region,
   category,
   expected_revenue AS monthly_value,
   closed_date,
