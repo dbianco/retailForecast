@@ -1,16 +1,16 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "odoo"]
+pythonpath = ["src", "odoo", "apps/forecast_review"]
 
 [tool.coverage.run]
-source = ["odoo"]
-omit = ["odoo/seed_odoo_crm.py"]
+source = ["odoo", "apps/forecast_review"]
+omit = ["odoo/seed_odoo_crm.py", "apps/forecast_review/app.py"]
 
 [tool.ruff]
 line-length = 130
 target-version = "py39"  # the code also runs locally on Python 3.9
 # Directories whose modules are imported side by side by scripts and notebooks
-src = ["src", "odoo"]
+src = ["src", "odoo", "apps/forecast_review"]
 extend-exclude = ["data", "extract"]
 # Names Databricks injects into notebooks
 builtins = ["dbutils", "spark", "display"]
@@ -27,6 +27,8 @@ ignore = ["B905"]
 [tool.sqlfluff.core]
 dialect = "databricks"
 max_line_length = 130
+# Above the 20000 byte default sqlfluff skips a file with only a warning, which would drop the parse check of crm_pipeline.sql.
+large_file_skip_byte_limit = 60000
 # The repo SQL was never reformatted to sqlfluff's house style, and a mass reformat would bury real
 # changes (and the SQL has not run in a workspace yet). So the layout, capitalisation and style opinions
 # below are excluded; what stays is the parse check (a syntax error or unsupported construct fails the

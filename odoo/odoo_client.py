@@ -36,7 +36,11 @@ class OdooError(Exception):
 
 
 class OdooAuthError(OdooError):
-    """The server rejected the credentials (401/403). Never retried."""
+    """The server rejected the credentials (401) or refused the action (403). Never retried."""
+
+    def __init__(self, message: str, status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
 
 
 class OdooRequestError(OdooError):
@@ -154,9 +158,20 @@ class OdooClient:
         except requests.ConnectionError:
             raise OdooTransientError("connection_error") from None
         status = resp.status_code
-        if status in (401, 403):
+        if status == 401:
             raise OdooAuthError(
-                f"{model}.{method}: Odoo rejected the credentials (HTTP {status}); check ODOO_API_KEY")
+                f"{model}.{method}: Odoo rejected the credentials (HTTP 401); check ODOO_API_KEY "
+                "(ODOO_WRITEBACK_API_KEY for the write-back)", status=401)
+        if status == 403:
+            # 403 is a per-record permission problem, not a credentials problem: carry Odoo's own reason so
+            # a failed-record log event names the cause rather than blaming the key (write-back FR-014).
+            try:
+                detail = str(resp.json().get("message", resp.text))
+            except (ValueError, AttributeError):
+                detail = resp.text
+            detail = self._scrub(detail)[:500]
+            raise OdooAuthError(
+                f"{model}.{method}: Odoo refused the request (HTTP 403): {detail}", status=403)
         if status == 429 or status >= 500:
             raise OdooTransientError(f"http_{status}", _parse_retry_after(resp.headers.get("Retry-After")))
         if status >= 400:
@@ -202,6 +217,10 @@ class OdooClient:
     def create(self, model: str, vals_list: list[dict]) -> list[int]:
         # Writes are not idempotent: never retry them.
         return self.call(model, "create", retry=False, vals_list=vals_list)
+
+    def write(self, model: str, ids: list[int], vals: dict) -> bool:
+        # Retried like a read: only use it with idempotent values (the health tag link and unlink commands are).
+        return self.call(model, "write", ids=ids, vals=vals)
 
     def fields_get(self, model: str) -> dict:
         return self.call(model, "fields_get", attributes=["type", "store", "relation"])

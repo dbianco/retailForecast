@@ -20,6 +20,7 @@ Add these objects (all in `workspace.retail_demo`):
 | `dim_store`, `dim_product`, `dim_promotion` | Reference data, including planned promotions |
 | `gold_crm_opportunities` | B2B opportunities from Odoo CRM, with industry, store, region, stage and status |
 | `gold_store_b2b_monthly` | Per store and month: retail revenue next to B2B contracts won and lost |
+| `gold_customer_health` | Per B2B company with opportunities: health level (`low` means at risk) and the figures behind it. Amounts are monthly contract values, never added to retail revenue |
 
 ## General instructions
 
@@ -47,6 +48,8 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
 - B2B data comes from Odoo CRM. expected_revenue on an opportunity is the expected MONTHLY contract value in USD,
   not a one-off sale. status is won, lost or pending (pending = still open).
   weighted_revenue = expected_revenue x probability. Win rate = won / (won + lost), using closed_date for the period.
+- gold_customer_health.health_level is high, medium or low; low means the B2B account is at risk. Its amounts are expected
+  monthly contract values over all the company's opportunities, including those in other regions.
 - Retail revenue (point of sale) and B2B contract value are different measures: never add them together;
   show them side by side.
 - Round money to whole dollars and percentages to one decimal.

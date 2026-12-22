@@ -37,8 +37,13 @@ CENTRO, AMBA = "retail-region-centro", "retail-region-amba"
 
 PIPELINE_TABLES = [
     "dim_store", "gold_daily_sales", "gold_crm_opportunities", "gold_store_b2b_monthly", "gold_b2b_contracts", "dim_crm_customer",
+    "gold_customer_health",
 ]
-NOTEBOOK_TABLES = ["gold_demand_forecast", "gold_demand_forecast_history", "forecast_accuracy", "gold_b2b_known_units"]
+# One row per company with a list of regions: visible to a user of any of them
+ANY_REGION_TABLES = ["dim_crm_customer", "gold_customer_health"]
+NOTEBOOK_TABLES = [
+    "gold_demand_forecast", "gold_demand_forecast_history", "forecast_accuracy", "gold_b2b_known_units", "gold_forecast_approved",
+]
 FILTERED_TABLES = PIPELINE_TABLES + NOTEBOOK_TABLES
 
 
@@ -109,7 +114,7 @@ def test_the_guard_is_the_first_statement_of_the_functions_file():
 def test_every_filtered_table_declares_the_expected_filter():
     filters, masks = access_rules()
     expected = {t: ("retail_can_see_region", "region") for t in FILTERED_TABLES}
-    expected["dim_crm_customer"] = ("retail_can_see_any_region", "regions")
+    expected.update({t: ("retail_can_see_any_region", "regions") for t in ANY_REGION_TABLES})
     assert filters == expected
     assert masks == {"dim_crm_customer": {"email": "retail_mask_email"}}
 
@@ -118,7 +123,7 @@ def test_every_filtered_table_declares_the_expected_filter():
 def test_centro_user_sees_only_centro(con, table):
     frame = filtered_rows(as_user(con, CENTRO), table)
     assert len(frame) > 0
-    if table == "dim_crm_customer":  # a customer of two regions is shown, with both listed
+    if table in ANY_REGION_TABLES:  # a customer of two regions is shown, with both listed
         assert all("Centro" in values for values in frame["regions"])
     else:
         assert regions_of(frame) == {"Centro"} and frame["region"].notna().all()
@@ -193,7 +198,7 @@ def test_a_user_in_no_group_sees_no_rows(con, table):
     assert len(filtered_rows(as_user(con, "some-other-group"), table)) == 0
 
 
-@pytest.mark.parametrize("table", [t for t in FILTERED_TABLES if t != "dim_crm_customer"])
+@pytest.mark.parametrize("table", [t for t in FILTERED_TABLES if t not in ANY_REGION_TABLES])
 def test_regional_results_and_rows_without_region_add_up_to_hq(con, table):
     regional = sum(len(filtered_rows(as_user(con, f"retail-region-{r.lower()}"), table)) for r in REGIONS)
     without_region = int(unfiltered(con, table)["region"].isna().sum())
@@ -337,7 +342,8 @@ def test_functions_can_be_recreated():
 
 
 def test_apply_access_holds_only_repeatable_statements():
-    allowed = re.compile(r"^(GRANT |SELECT assert_true\(|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER )")
+    allowed = re.compile(r"^(GRANT |SELECT assert_true\(|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER "
+                         r"|CREATE TABLE IF NOT EXISTS workspace\.retail_demo\.gold_forecast_approved )")
     assert not [s for s in split_notebook_statements(APPLY_ACCESS_SQL) if not allowed.match(s)]
 
 
@@ -356,4 +362,4 @@ def test_each_filtered_object_declares_its_filter_where_the_contract_says():
         if applied_in in files:
             assert any(declares(path, name) for path in files[applied_in]), f"{name}: no filter in {applied_in}"
             checked += 1
-    assert checked == 11
+    assert checked == 13
