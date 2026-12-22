@@ -7,6 +7,7 @@ import java.time.ZoneOffset;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -44,9 +45,18 @@ public class BackfillRunner {
     private final BooleanSupplier stopRequested;
     private final LongSupplier nanos;
     private final Sleeper sleeper;
+    private final Consumer<EventPublisher> publisherListener;
 
     public BackfillRunner(Settings settings, Supplier<Producer<String, GenericRecord>> producers,
             Preflight preflight, BooleanSupplier stopRequested, LongSupplier nanos, Sleeper sleeper) {
+        this(settings, producers, preflight, stopRequested, nanos, sleeper, publisher -> { });
+    }
+
+    /** {@code publisherListener} receives the publisher before the first event, to observe its totals. */
+    public BackfillRunner(Settings settings, Supplier<Producer<String, GenericRecord>> producers,
+            Preflight preflight, BooleanSupplier stopRequested, LongSupplier nanos, Sleeper sleeper,
+            Consumer<EventPublisher> publisherListener) {
+        this.publisherListener = publisherListener;
         this.settings = settings;
         this.producers = producers;
         this.preflight = preflight;
@@ -65,6 +75,7 @@ public class BackfillRunner {
             log.info("State: preflight");
             Producer<String, GenericRecord> producer = producers.get();
             publisher = new EventPublisher(producer, settings.topic());
+            publisherListener.accept(publisher);
             if (preflight(producer)) {
                 log.info("State: publishing {} to {}", settings.from(), settings.to());
                 publish(publisher, counters, sentDays);

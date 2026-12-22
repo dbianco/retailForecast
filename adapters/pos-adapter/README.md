@@ -62,6 +62,9 @@ Environment variables, or `KEY=value` lines (no quotes) in `.env` at the reposit
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | |
 | `KAFKA_TOPIC_SALES` | `retail.sales.line.v1` | |
 | `SCHEMA_REGISTRY_URL` | `http://localhost:8081` | |
+| `ADAPTER_METRICS_PORT` | 9404 | metrics endpoint (F13); 0 disables; a busy port only warns |
+| `ADAPTER_METRICS_ADDRESS` | `127.0.0.1` | |
+| `ADAPTER_METRICS_LINGER_SECONDS` | 0 | time the endpoint stays up after the run; a stop signal ends it |
 | `KAFKA_API_KEY`, `KAFKA_API_SECRET` | none | cloud only, secret |
 | `SCHEMA_REGISTRY_API_KEY`, `SCHEMA_REGISTRY_API_SECRET` | none | cloud only, secret |
 
@@ -71,6 +74,10 @@ must be `https`, and the adapter never registers a schema.
 
 **Exit codes.** 0 done (also after SIGTERM with everything acknowledged), 1 broker, registry, delivery or data failure,
 or events still unacknowledged at shutdown, 2 configuration or credentials.
+
+**Metrics (F13).** While it runs, `GET /actuator/prometheus` serves `retail_adapter_events_published_total` and
+`retail_adapter_events_failed_total`, and nothing else. It does not change what is published or the exit code. To watch
+it on a dashboard: [`observability/local/README.md`](../../observability/local/README.md).
 
 **Stopping.** On SIGTERM the adapter stops reading, delivers what the producer accepted and exits within 30 seconds. Send
 the signal to the Java process (`java -jar adapters/pos-adapter/build/libs/pos-adapter.jar`, built with

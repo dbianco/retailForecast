@@ -365,7 +365,7 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 - `observability/local/` with `compose.yml` running **Prometheus + Grafana + Alertmanager + a mock webhook receiver only**. Loki, Tempo, Pushgateway and Datadog are explicitly out of scope and tracked as F13b.
 - Spring Boot adapter exposes `/actuator/prometheus` via Micrometer; a committed `prometheus.yml` scrapes it directly (no Pushgateway).
 - One committed Grafana dashboard JSON `observability/local/dashboards/retail-core.json` with two panels: adapter publish rate (counter per minute) and **consumer offset age**, `now()` minus the broker timestamp of the newest record F12 has stored (`newest_record_age_seconds` of F12's lag object). It grows while the consumer is stopped, so a finite F11 backfill is enough to drive it. It also grows when nothing is published; `records_waiting` tells the two apart.
-- A small Python sidecar under `observability/local/exporters/` gets offset age and records waiting from F12's lag function (`src/stream_lag_lib.py`; not the consumer group API, because Spark does not commit offsets there) and the reconciliation delta from `v_sales_batch_vs_stream` through the SQL warehouse (secondary signal; locally it is absent without a workspace), and exposes `/metrics` for Prometheus.
+- A small Python sidecar under `observability/local/exporters/` gets offset age and records waiting from F12's lag function (`src/stream_lag_lib.py`; not the consumer group API, because Spark does not commit offsets there) and the reconciliation health signal from `v_stream_reconciliation_health` (a chain-wide aggregate of the F12 comparison, without store, product or region) through the SQL warehouse (secondary signal; locally it is absent without a workspace), and exposes `/metrics` for Prometheus.
 - One alert rule `retail_stream_lag_exceeds_5m` in Alertmanager fires when consumer offset age exceeds 300 s, routed to the mock webhook receiver. The reconciliation delta is **not** the alert source, only a cross-check panel.
 
 **Acceptance criteria**
@@ -376,7 +376,7 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 **Touches.** New `observability/local/` (compose, prometheus/alertmanager/grafana configs, dashboard JSON, mock receiver, sidecar exporter), `adapters/pos-adapter/build.gradle` (Micrometer Prometheus registry), `Makefile`, README.
 
-**Security notes.** Mock-webhook credentials live in `.env`; `.env.example` documents them. The local stack binds to `127.0.0.1` by default. The sidecar exporter uses a read-only Databricks token scoped to the reconciliation view only.
+**Security notes.** Mock-webhook credentials live in `.env`; `.env.example` documents them. The local stack binds to `127.0.0.1` by default. The sidecar exporter uses the OAuth credentials of a dedicated service principal, `retail-stream-observer`, in no retail group, with read access to `v_stream_reconciliation_health` and `v_sales_stream_status` only (no personal token).
 
 ---
 

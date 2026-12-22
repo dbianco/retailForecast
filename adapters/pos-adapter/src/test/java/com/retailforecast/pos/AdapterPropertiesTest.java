@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.Map;
 
@@ -45,6 +46,34 @@ class AdapterPropertiesTest {
         assertThat(settings.seed()).isEqualTo(7);
         assertThat(settings.ratePerSecond()).isEqualTo(100);
         assertThat(settings.from()).isEqualTo(settings.to()).isEqualTo(LocalDate.of(2025, 3, 1));
+    }
+
+    @Test
+    void servesMetricsOnLoopbackWithoutLingerByDefault() {
+        var settings = TestSettings.settings(Map.of());
+
+        assertThat(settings.metricsPort()).isEqualTo(9404);
+        assertThat(settings.metricsAddress()).isEqualTo("127.0.0.1");
+        assertThat(settings.metricsLinger()).isZero();
+    }
+
+    @Test
+    void readsTheMetricsSettings() {
+        var settings = TestSettings.settings(Map.of("metrics-port", "0", "metrics-address", "172.17.0.1",
+                "metrics-linger-seconds", "15"));
+
+        assertThat(settings.metricsPort()).isZero();
+        assertThat(settings.metricsAddress()).isEqualTo("172.17.0.1");
+        assertThat(settings.metricsLinger()).isEqualTo(Duration.ofSeconds(15));
+    }
+
+    @Test
+    void rejectsAnInvalidMetricsPortOrLinger() {
+        assertRejected(Map.of("metrics-port", "http"), "ADAPTER_METRICS_PORT");
+        assertRejected(Map.of("metrics-port", "65536"), "ADAPTER_METRICS_PORT");
+        assertRejected(Map.of("metrics-port", "-1"), "ADAPTER_METRICS_PORT");
+        assertRejected(Map.of("metrics-linger-seconds", "-1"), "ADAPTER_METRICS_LINGER_SECONDS");
+        assertRejected(Map.of("metrics-linger-seconds", "soon"), "ADAPTER_METRICS_LINGER_SECONDS");
     }
 
     @Test

@@ -5,6 +5,9 @@
 -- MAGIC Run on demand, as the job `stream_reconciliation` of the `stream/` bundle, once `bronze_sales_stream` exists. It is not
 -- MAGIC part of `retail_daily`, which must succeed when the table is absent. **Not run in a workspace yet.**
 -- MAGIC
+-- MAGIC F13 adds `v_sales_comparison_all` (internal) and `v_stream_reconciliation_health` (chain-wide). Replacing a view may
+-- MAGIC drop its grants, so run `01d_stream_observer_grants.sql` again after this file.
+-- MAGIC
 -- MAGIC Who runs it: the identity that deploys and runs `retail_daily` (owner of the schema, `silver_sales` and `dim_store`),
 -- MAGIC in `retail-hq`. Another identity needs `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE` on the schema, `SELECT` on
 -- MAGIC `silver_sales` and `dim_store`, and `MANAGE` plus `SELECT` on `bronze_sales_stream`.
@@ -24,22 +27,13 @@ GRANT SELECT ON TABLE bronze_sales_stream TO `retail-hq`; -- noqa: RF05
 
 -- COMMAND ----------
 
-CREATE OR REPLACE VIEW v_sales_batch_vs_stream
-COMMENT 'Batch silver_sales against the stream per business day, store and product, for the days that have stream events'
-AS SELECT
-  c.business_date,
-  c.store_id,
-  c.product_id,
-  st.region,
-  c.batch_units,
-  c.stream_units,
-  c.units_diff,
-  c.batch_net_revenue,
-  c.stream_net_revenue,
-  c.net_revenue_diff,
-  c.batch_rows,
-  c.is_bad
-FROM (
+-- The comparison itself, without the region filter, for the two views below. **It holds per-store rows and is granted to
+-- no one**: only its owner reads it, and the views built on it decide who sees what.
+CREATE OR REPLACE VIEW v_sales_comparison_all
+COMMENT 'Internal: batch against stream per business day, store and product, without a row filter. Never granted'
+AS
+-- The semicolon stays outside the markers, which `make f12-reconcile` runs as one SELECT
+-- noqa: disable=CV06
 -- comparison:begin
   WITH numbered AS (
     SELECT
@@ -105,13 +99,60 @@ FROM (
     stream_units <> batch_units OR abs(stream_net_revenue - batch_net_revenue) > 0.01 * batch_rows AS is_bad
   FROM joined
 -- comparison:end
-) AS c
+;
+-- noqa: enable=CV06
+
+-- COMMAND ----------
+
+CREATE OR REPLACE VIEW v_sales_batch_vs_stream
+COMMENT 'Batch silver_sales against the stream per business day, store and product, for the days that have stream events'
+AS SELECT
+  c.business_date,
+  c.store_id,
+  c.product_id,
+  st.region,
+  c.batch_units,
+  c.stream_units,
+  c.units_diff,
+  c.batch_net_revenue,
+  c.stream_net_revenue,
+  c.net_revenue_diff,
+  c.batch_rows,
+  c.is_bad
+FROM v_sales_comparison_all AS c
 LEFT JOIN dim_store AS st ON c.store_id = st.store_id
 WHERE retail_can_see_region(st.region);
 
 -- COMMAND ----------
 
 GRANT SELECT ON VIEW v_sales_batch_vs_stream TO `account users`; -- noqa: RF05
+
+-- COMMAND ----------
+
+-- F13: chain-wide health signal, without store, product or region. Differences are absolute, so opposite ones add up.
+CREATE OR REPLACE VIEW v_stream_reconciliation_health
+COMMENT 'Stream against batch per business day over the whole chain, for the days that have stream events'
+AS SELECT
+  business_date AS sale_date,
+  count_if(is_bad) AS bad_row_count,
+  sum(batch_units) AS total_batch_units,
+  sum(stream_units) AS total_stream_units,
+  sum(abs(units_diff)) AS total_units_delta,
+  sum(abs(net_revenue_diff)) AS total_net_revenue_delta,
+  count_if(batch_units > 0 AND stream_units = 0) AS missing_in_stream_count
+FROM v_sales_comparison_all
+GROUP BY business_date;
+
+-- COMMAND ----------
+
+-- Chain-wide (F7 FR-013): the seven retail groups
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-hq`; -- noqa: RF05
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-region-amba`; -- noqa: RF05
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-region-centro`; -- noqa: RF05
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-region-cuyo`; -- noqa: RF05
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-region-noa`; -- noqa: RF05
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-region-patagonia`; -- noqa: RF05
+GRANT SELECT ON VIEW v_stream_reconciliation_health TO `retail-region-costa`; -- noqa: RF05
 
 -- COMMAND ----------
 
@@ -131,4 +172,11 @@ GROUP BY kafka_topic, kafka_partition;
 
 -- COMMAND ----------
 
+-- Chain-wide too: topic partitions and timestamps, no store rows
 GRANT SELECT ON VIEW v_sales_stream_status TO `retail-hq`; -- noqa: RF05
+GRANT SELECT ON VIEW v_sales_stream_status TO `retail-region-amba`; -- noqa: RF05
+GRANT SELECT ON VIEW v_sales_stream_status TO `retail-region-centro`; -- noqa: RF05
+GRANT SELECT ON VIEW v_sales_stream_status TO `retail-region-cuyo`; -- noqa: RF05
+GRANT SELECT ON VIEW v_sales_stream_status TO `retail-region-noa`; -- noqa: RF05
+GRANT SELECT ON VIEW v_sales_stream_status TO `retail-region-patagonia`; -- noqa: RF05
+GRANT SELECT ON VIEW v_sales_stream_status TO `retail-region-costa`; -- noqa: RF05

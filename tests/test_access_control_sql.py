@@ -25,6 +25,7 @@ from sql_harness import (
     load_access_functions,
     set_groups,
     split_notebook_statements,
+    split_statements,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -363,3 +364,14 @@ def test_each_filtered_object_declares_its_filter_where_the_contract_says():
             assert any(declares(path, name) for path in files[applied_in]), f"{name}: no filter in {applied_in}"
             checked += 1
     assert checked == 13
+
+
+def test_v_sales_comparison_all_has_no_grants():
+    """F13: the unfiltered comparison holds per-store rows, so no file may grant it (only its owner reads it)."""
+    files = sorted((ACCESS_SQL.parent).rglob("*.sql"))
+    assert any("v_sales_comparison_all" in path.read_text() for path in files)
+
+    granting = [(path.name, statement) for path in files for statement in split_statements(path.read_text())
+                if re.search(r"\bGRANT\b", statement, flags=re.I) and "v_sales_comparison_all" in statement.lower()]
+
+    assert not granting

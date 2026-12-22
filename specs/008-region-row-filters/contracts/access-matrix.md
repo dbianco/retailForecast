@@ -27,3 +27,12 @@ Nothing else is granted.
 | `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality`, `replenishment_params` | various | chain-wide (FR-013) | none |
 
 Also: `EXECUTE` is not granted on the functions unless G2 shows that querying needs it.
+
+## On-demand stream views (F13)
+
+Outside the table above, which lists what `05c_apply_access.sql` and the pipelines apply. `v_sales_stream_status` and
+`v_stream_reconciliation_health` hold no store, product or region rows and are chain-wide (FR-013 of this spec):
+`src/01c_stream_reconciliation.sql` grants each to the seven groups, and `src/01d_stream_observer_grants.sql` to the
+observer service principal of F13. `v_sales_batch_vs_stream` stays a filtered object. `v_sales_comparison_all` is
+internal: it has per-store rows and no filter, and is granted to no one (a test enforces it). These views exist only
+after the on-demand `stream_reconciliation` job ran.

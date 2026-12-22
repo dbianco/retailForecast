@@ -15,3 +15,5 @@ psycopg[binary,pool]==3.3.10
 streamlit==1.69.0
 # Stream ingest (F12): the decoder and lag tests; same pin as requirements-stream.txt, no Spark
 confluent-kafka[avro,schemaregistry]==2.16.2
+# Observability (F13): the lag exporter's tests; same pin as observability/local/exporters/requirements.txt
+prometheus-client==0.27.0

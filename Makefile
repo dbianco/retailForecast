@@ -34,3 +34,23 @@ f12-stop-stream:
 
 f12-start-stream:
 	cd stream && databricks bundle run retail_stream_pipeline --no-wait
+
+.PHONY: f13-backfill f13-restart-exporter f13-alert-demo
+# F13 observability (observability/local/README.md). LAG_SOURCE=local (default) or workspace (not run).
+LAG_SOURCE ?= local
+
+# One paced day with the metrics endpoint kept up 15 s, so that the dashboard gets it.
+# check-source first so a mismatch between the running exporter and the requested source fails fast,
+# before publishing to a different broker (local Docker vs Confluent Cloud).
+f13-backfill:
+	$(PYTHON) observability/local/alert_demo.py check-source --source $(LAG_SOURCE)
+	$(PYTHON) observability/local/alert_demo.py backfill --source $(LAG_SOURCE)
+
+# Point the running lag exporter at the other source
+f13-restart-exporter:
+	$(PYTHON) observability/local/alert_demo.py set-source --source $(LAG_SOURCE)
+	LAG_SOURCE=$(LAG_SOURCE) docker compose -f observability/local/compose.yml up -d --force-recreate lag-exporter
+
+# Stop the consumer for six minutes and watch the alert fire, reach the receiver and resolve (about ten minutes)
+f13-alert-demo:
+	$(PYTHON) observability/local/alert_demo.py demo --source $(LAG_SOURCE)

@@ -470,7 +470,7 @@ A continuous serverless Lakeflow pipeline, `retail_stream_pipeline`, reads Confl
    make f12-lag SOURCE=workspace WAREHOUSE_ID=<id>
    ```
 
-   `stream_reconciliation` creates `v_sales_batch_vs_stream` (region-filtered) and `v_sales_stream_status` (HQ). Run it as the identity that deploys and runs `retail_daily` (owner of the schema, `silver_sales` and `dim_store`), in `retail-hq`; another identity needs `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE` on the schema, `SELECT` on `silver_sales` and `dim_store`, and `MANAGE` plus `SELECT` on `bronze_sales_stream`. The lag command needs a `retail-hq` login, and the cloud Kafka variables in `.env` for `records_waiting`.
+   `stream_reconciliation` creates `v_sales_batch_vs_stream` (region-filtered), and `v_stream_reconciliation_health` and `v_sales_stream_status`, which have no store rows and are granted to the seven retail groups ([access matrix](specs/008-region-row-filters/contracts/access-matrix.md), "On-demand stream views"). Run it as the identity that deploys and runs `retail_daily` (owner of the schema, `silver_sales` and `dim_store`), in `retail-hq`; another identity needs `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE` on the schema, `SELECT` on `silver_sales` and `dim_store`, and `MANAGE` plus `SELECT` on `bronze_sales_stream`. The lag command needs a login in one of the retail groups, and the cloud Kafka variables in `.env` for `records_waiting`.
 
 **Stop the stream before every `retail_daily` run and start it afterwards.** Free Edition allows one active pipeline per type, so the batch refresh may not be able to start while the stream runs:
 
@@ -481,6 +481,33 @@ make f12-start-stream
 ```
 
 The restarted stream reads what was published meanwhile, as long as the topic still holds it (7 days by default). If the daily job is unpaused, this is a manual step around its schedule. **Stop the stream when a demo ends**: a continuous pipeline uses the daily compute quota, and exceeding it stops all compute for the day. A deploy may start a continuous pipeline by itself.
+
+## F13 observability
+
+Watch the pipeline on your laptop: Prometheus, Grafana, Alertmanager, a mock webhook receiver and a lag exporter, with no workspace account. Details, ports and Linux notes: [`observability/local/README.md`](observability/local/README.md).
+
+**Prerequisites:** those of the F12 local path above, with the F11 stack and `make f12-local` running.
+
+```bash
+cp observability/local/.env.example observability/local/.env    # set the two passwords
+docker compose -f observability/local/compose.yml up -d
+make f13-backfill                                                # one paced day, about a minute
+```
+
+Open `http://localhost:3000` (`GRAFANA_PORT`): the dashboard shows the adapter's publish rate and the consumer offset age, with records waiting, the reconciliation difference (needs a workspace) and the collection status below. `make` calls `python`; pass `PYTHON=.venv/bin/python` if yours is elsewhere.
+
+**Alert demo** (about ten minutes, one command):
+
+```bash
+make f13-alert-demo
+docker compose -f observability/local/compose.yml logs webhook     # the firing and resolved notifications
+```
+
+It publishes a day, stops the consumer (`pkill -f src/01b_stream_ingest.py`), publishes unread events, waits six minutes while `retail_stream_lag_exceeds_5m` fires (offset age above 300 s) and reaches the receiver, publishes again, restarts the consumer in the background (log in `tmp/f13-consumer.log`) and waits for the alert to resolve. If you interrupt it, restart the consumer with `make f12-local`. The alert looks at offset age only, so it also fires whenever nothing has been published for 5 minutes. The demo refuses to run while the root `.env` holds Confluent Cloud settings.
+
+**Workspace source (not run).** With the credentials of a dedicated service principal, `retail-stream-observer` (in no retail group), the exporter can read the workspace lag and the reconciliation difference, and `make f13-alert-demo LAG_SOURCE=workspace` drives the workspace stream; run `make f13-restart-exporter LAG_SOURCE=workspace` first. Setup is in [quickstart.md](specs/013-observability-core/quickstart.md), section "Workspace": create the principal, deploy `stream/`, run `stream_reconciliation` (`01c`) and then `grant_observer` (`01d`), and run `grant_observer` again whenever `01c` ran. The exporter's queries use the warehouse quota (lag every 60 s, reconciliation every 15 minutes), so stop the stack after a demo. **None of this has been run** ([gates](specs/013-observability-core/gates.md)).
+
+Stop it with `docker compose -f observability/local/compose.yml down`. If the Kafka topic was lost (`docker compose -f docker-compose.kafka.yml down`, or the broker container was recreated), run `make f12-reset` before `make f12-local`. On a Linux engine set `ADAPTER_METRICS_ADDRESS` and `KAFKA_DOCKER_BIND` to the Docker bridge address (not tested).
 
 ## Files and next steps
 

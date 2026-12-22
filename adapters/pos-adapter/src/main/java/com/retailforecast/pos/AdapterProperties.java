@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
@@ -31,7 +32,10 @@ public record AdapterProperties(
         String kafkaApiKey,
         String kafkaApiSecret,
         String schemaRegistryApiKey,
-        String schemaRegistryApiSecret) {
+        String schemaRegistryApiSecret,
+        String metricsPort,
+        String metricsAddress,
+        String metricsLingerSeconds) {
 
     private static final Set<String> LOCAL_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]");
 
@@ -49,7 +53,10 @@ public record AdapterProperties(
             String kafkaApiKey,
             String kafkaApiSecret,
             String schemaRegistryApiKey,
-            String schemaRegistryApiSecret) {
+            String schemaRegistryApiSecret,
+            int metricsPort,
+            String metricsAddress,
+            Duration metricsLinger) {
 
         /** Removes every credential from a text that is about to be logged. */
         public String redact(String text) {
@@ -91,6 +98,15 @@ public record AdapterProperties(
 
         String servers = or(bootstrapServers, "localhost:9092");
         String registry = or(schemaRegistryUrl, "http://localhost:8081");
+        long port = number("ADAPTER_METRICS_PORT", metricsPort, 9404);
+        if (port < 0 || port > 65_535) {
+            throw new ConfigurationException("ADAPTER_METRICS_PORT must be 0 (disabled) or a port up to 65535");
+        }
+        long linger = number("ADAPTER_METRICS_LINGER_SECONDS", metricsLingerSeconds, 0);
+        if (linger < 0 || linger > 86_400) {
+            throw new ConfigurationException("ADAPTER_METRICS_LINGER_SECONDS must be between 0 and 86400");
+        }
+
         boolean anyKey = Arrays.asList(kafkaApiKey, kafkaApiSecret, schemaRegistryApiKey, schemaRegistryApiSecret)
                 .stream().anyMatch(AdapterProperties::isSet);
         boolean cloud = anyKey || !isLocal(servers);
@@ -103,9 +119,28 @@ public record AdapterProperties(
             require("SCHEMA_REGISTRY_API_SECRET", schemaRegistryApiSecret);
             requireHttps(registry);
         }
+        String resolvedAddress = or(metricsAddress, "127.0.0.1");
+        if (!isValidHostAddress(resolvedAddress)) {
+            throw new ConfigurationException(
+                    "ADAPTER_METRICS_ADDRESS must be an IPv4/IPv6 literal or a host label (letters, digits, dot, hyphen): "
+                            + resolvedAddress);
+        }
         return new Settings(parsedSeed, rate, from, to, directory, servers, or(topic, "retail.sales.line.v1"),
                 registry, cloud, cloud ? kafkaApiKey : null, cloud ? kafkaApiSecret : null,
-                cloud ? schemaRegistryApiKey : null, cloud ? schemaRegistryApiSecret : null);
+                cloud ? schemaRegistryApiKey : null, cloud ? schemaRegistryApiSecret : null,
+                (int) port, resolvedAddress, Duration.ofSeconds(linger));
+    }
+
+    private static boolean isValidHostAddress(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        // IPv6 literals usually arrive in bracketed form or as hex + colons; allow both.
+        if (value.contains(":")) {
+            return value.matches("^\\[?[0-9A-Fa-f:]+\\]?$");
+        }
+        // IPv4 literal or a DNS-safe label: letters, digits, dot, hyphen; no leading/trailing dash on a label.
+        return value.matches("^[A-Za-z0-9]([A-Za-z0-9.\\-]*[A-Za-z0-9])?$");
     }
 
     private static void checkRange(Path directory, LocalDate from, LocalDate to) {

@@ -81,7 +81,11 @@ def _query(statements, warehouse_id: str, statement: str, sleep=time.sleep) -> l
 
 
 def workspace_progress(statements, warehouse_id: str, catalog: str, schema: str, topic: str) -> dict | None:
-    """The rows of ``v_sales_stream_status`` in the shape of ``status.json``. The reader must be in ``retail-hq``."""
+    """The rows of ``v_sales_stream_status`` in the shape of ``status.json``.
+
+    The view holds no store rows; ``01c_stream_reconciliation.sql`` grants it to the seven retail groups (F7 FR-013) and
+    ``01d_stream_observer_grants.sql`` to the F13 observer principal.
+    """
     rows = _query(statements, warehouse_id, (
         "SELECT kafka_topic, kafka_partition, next_offset, unix_millis(newest_broker_timestamp), timestamp_type "
         f"FROM {catalog}.{schema}.v_sales_stream_status"))
