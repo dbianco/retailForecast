@@ -32,3 +32,9 @@ The app, the Postgres schema, the sync and the `05c` changes, tested on a local 
 2. Run T002 to T009 and record each result (date, statement, output, pass or fail) here.
 3. If G1, G2 and G3 pass: add the resources of `contracts/deployment-and-sync.md` to `databricks.yml` (T023, T039, including the `sync_approvals` expectation in `test_job_order`), then run T044. The `app.yaml` `valueFrom` keys must match the resource keys.
 4. If G1, G2 or G3 fails: state in `README.md` that F9 needs a full workspace and add no F9 resource. If G4 or G5 fails: stop and report.
+
+## G1 attempted on Free Edition — 2026-12-22, FAILS CLOSED
+
+The same smoke-test that failed F7's G1 on this Free Edition workspace (see `specs/008-region-row-filters/gates.md`, "G1 attempted on Free Edition") also fails F9's G1, G4 and G5 for the same reason: `is_account_group_member` only sees account-level groups, and Free Edition exposes no API to create them. The seven `retail-*` groups the app relies on for row filters, approvals and the sync identity cannot be created.
+
+Consequence: this file's step 4 applies — F9 needs a full workspace. The F9 bundle resources (T023, T039, T044) stay OPEN, as does `databricks bundle validate` (T043), until the deploy moves to a Standard, Premium or Enterprise workspace.
