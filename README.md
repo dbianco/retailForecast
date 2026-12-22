@@ -358,6 +358,20 @@ After PR #10 and PR #11 merged, the two manual workarounds were removed from the
 
 With both follow-ups closed, a fresh clone against a fresh workspace now goes from `databricks bundle deploy --target dev` to `databricks bundle run retail_daily --target dev` to a populated gold layer with no intermediate step.
 
+### F6 + F8 dry-run — 2026-12-21
+
+After F6 (inventory + stock cover) and F8 (dashboard as code) merged, the bundle was redeployed against the same workspace and `databricks bundle run retail_daily --target dev` ran end-to-end with the new `stock_cover` task. The eleven dashboard datasets were loaded in Databricks SQL afterwards. Closes `specs/006-inventory-stock-cover/tasks.md` T021 and `specs/007-dashboard-as-code/tasks.md` T011, T013 and T025.
+
+- **End-to-end runtime**: 5 min 26 s on Free Edition serverless. Five tasks: `setup_schema` → (`seed_data`, `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`.
+- **F6 shape (SC-003)**: `gold_stock_cover` holds exactly 480 rows and 480 unique `(store_id, product_id)` pairs at the latest inventory date (12 stores × 40 products). At-risk rows present with sensible `suggested_order_units`: S08/P009 cover 0.0 suggested 553; S05/P038 cover 0.0 suggested 335; S05/P006, S06/P003 and S02/P028 also in stock-out with populated orders.
+- **F4 ordering invariant** still holds across all 13 440 `gold_demand_forecast` rows, and **F5 additive line** `forecast_total = forecast_units + b2b_units` holds across every row with `b2b_units >= 0`. Zero bad rows on both.
+- **Dashboard (F8)**: deployed through the bundle resource `retail_dashboard`, catalog `workspace`, schema `retail_demo`. All eleven widgets render end-to-end. The 11th dataset `stock_cover` orders `cover_days` ASC NULLs last; at-risk rows surface first.
+
+**Known follow-ups surfaced by this dry-run** (not in scope for F6 or F8):
+
+- **Metric view not in the bundle.** `src/02_metric_view.sql` creates `sales_metrics`, read by three dashboard widgets, but no bundle job task runs it on deploy. A fresh workspace hits "[TABLE_OR_VIEW_NOT_FOUND] sales_metrics" until someone runs that notebook by hand (the dry-run used the SQL statement API with the warehouse). Fix: add `setup_metric_view` task to `databricks.yml` between `refresh_pipeline` and `demand_forecast`, analogous to the `seed_odoo` task added by PR #10 and the champion-alias fix in PR #11. Open as a follow-up PR.
+- **Stock cover table needs a `retail_daily` run after bundle deploy.** The `stock_cover` task only runs through the full job, so a deploy alone does not populate `gold_stock_cover` and the dashboard shows "[TABLE_OR_VIEW_NOT_FOUND] gold_stock_cover" until `databricks bundle run retail_daily --target dev` runs at least once. This is how every notebook table behaves today and is noted in the dashboard section rather than fixed.
+
 ## Files and next steps
 
 The code and data in this repository:
