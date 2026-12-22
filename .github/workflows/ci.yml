@@ -77,6 +77,45 @@ jobs:
       - name: Odoo tests
         run: pytest tests/odoo
 
+  adapter:
+    name: adapter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the base commit of the contract must be present
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      # Fails closed: without extracted.ok the compatibility test fails instead of comparing nothing.
+      - name: Extract the contracts of the base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "${BASE_SHA}^{commit}"
+          out=build/contract-baseline
+          rm -rf "$out"
+          mkdir -p "$out"
+          # ls-tree lists nothing for a path the base does not have, and fails on a real error.
+          # -r recurses so the listing is file-granular (defensive: with the trailing slash, git already
+          # expands to the directory's files, but -r makes the behaviour explicit and future-proofs the
+          # job against nesting the contracts under subdirectories later).
+          files=$(git ls-tree -r --name-only "$BASE_SHA" -- contracts/events/)
+          for path in $files; do
+            case "$path" in
+              *.avsc) git show "${BASE_SHA}:${path}" > "$out/$(basename "$path")" ;;
+            esac
+          done
+          touch "$out/extracted.ok"
+      # JVM unit tests only: no broker, registry or credentials.
+      - name: Adapter tests
+        run: ./gradlew :pos-adapter:test
+        env:
+          CONTRACT_BASELINE_DIR: build/contract-baseline
+
   bundle-validate:
     name: bundle-validate
     runs-on: ubuntu-latest

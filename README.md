@@ -308,7 +308,7 @@ Daily error stays high because the synthetic sales carry deliberate day-to-day n
 
 The whole example runs in about 45 minutes: Databricks Free Edition for the lakehouse, and Docker on a laptop for Odoo. Everything uses the catalog `workspace` that Free Edition creates. On a full workspace, replace it with a catalog you can write to.
 
-**Accounts you need up front.** Track A (F1-F10) needs a Databricks Free Edition account only. Track B (F11-F17, planned; see [docs/plan.md](docs/plan.md)) also needs a Confluent Cloud account on the free tier (Basic cluster, first eCKU free, Schema Registry included). Sign up at [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and [Confluent Cloud](https://www.confluent.io/get-started/) before starting Track B. Datadog is optional: Track B's F13 runs a committed local Prometheus + Grafana stack as the primary observability path, so you can skip the Datadog account unless you already have a paid plan and want to see the real-stack view.
+**Accounts you need up front.** Track A (F1-F10) needs a Databricks Free Edition account only. Track B (F11-F17; see [docs/plan.md](docs/plan.md)) starts with F11, which runs on a local Docker stack and needs only Docker and a JDK 21 or newer (see "Running the stack locally"). A [Confluent Cloud](https://www.confluent.io/get-started/) account is optional and not free without conditions: a payment method is required to create resources, the trial ends after 30 days (the organization is then suspended unless a payment method is on file) and "first eCKU free" is unconfirmed. Sign up for [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) before starting. Datadog is optional: Track B's F13 runs a committed local Prometheus + Grafana stack as the primary observability path, so you can skip the Datadog account unless you already have a paid plan and want to see the real-stack view.
 
 **Databricks setup and sales data**
 
@@ -378,6 +378,17 @@ After F6 (inventory + stock cover) and F8 (dashboard as code) merged, the bundle
 
 After F7, F9 and F10 merged, a bundle redeploy to the same Free Edition workspace was attempted and stopped at G1. The function `is_account_group_member` only recognises account-level groups, and Free Edition exposes no API (CLI, REST or UI) to create them; `databricks groups create` makes `WorkspaceGroup` entries, which the function does not see (confirmed on 2026-12-22: `is_account_group_member('users')` returns `false` for an admin that belongs to `users`). On a redeploy, `access_functions` would fail its first assert and stop `retail_daily` before any downstream task ran. The pre-F7 bundle (six tasks: `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`) stays live in this workspace; F7, F9 and F10 are merged in `main` but platform-unverified until the deploy moves to a Standard, Premium or Enterprise workspace. Evidence and next steps live in `specs/008-region-row-filters/gates.md` ("G1 attempted on Free Edition"), with cross-references from F9's and F10's `gates.md`.
 
+## Running the stack locally
+
+The point-of-sale adapter (F11) replays `data/sales/` as basket-line events on a Kafka topic, with a schema registry, all on your laptop:
+
+```bash
+docker compose -f docker-compose.kafka.yml up -d --wait
+./gradlew :pos-adapter:bootRun
+```
+
+[`adapters/pos-adapter/README.md`](adapters/pos-adapter/README.md) covers consuming the events, the configuration, changing the event contract and publishing to Confluent Cloud (not yet run against a cloud cluster). Nothing in Databricks reads these events yet (F12).
+
 ## Files and next steps
 
 The code and data in this repository:
@@ -398,6 +409,9 @@ The code and data in this repository:
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
+| adapters/pos-adapter/ | Spring Boot point-of-sale adapter publishing sales line events to Kafka (Gradle, root `settings.gradle`) |
+| contracts/events/ | Canonical event contracts: Avro, with a JSON Schema copy |
+| docker-compose.kafka.yml | Local Kafka broker and schema registry |
 | src/generate\_data\_lib.py | Generator logic, imported by the notebook and the tests |
 | odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
 | odoo/seed\_odoo\_crm.py | Loads synthetic B2B CRM data into Odoo through the JSON-2 API |

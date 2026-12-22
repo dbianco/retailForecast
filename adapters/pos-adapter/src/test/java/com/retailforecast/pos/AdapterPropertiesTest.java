@@ -1,0 +1,88 @@
+package com.retailforecast.pos;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class AdapterPropertiesTest {
+
+    @Test
+    void usesLocalModeDefaultsWhenNothingIsSet() {
+        var settings = TestSettings.settings(Map.of());
+
+        assertThat(settings.cloud()).isFalse();
+        assertThat(settings.seed()).isEqualTo(42);
+        assertThat(settings.ratePerSecond()).isZero();
+        assertThat(settings.from()).isEqualTo(LocalDate.of(2026, 11, 24));
+        assertThat(settings.to()).isEqualTo(LocalDate.of(2026, 11, 30));
+        assertThat(settings.dataDir()).isEqualTo(Path.of("data/sales"));
+        assertThat(settings.bootstrapServers()).isEqualTo("localhost:9092");
+        assertThat(settings.topic()).isEqualTo("retail.sales.line.v1");
+        assertThat(settings.schemaRegistryUrl()).isEqualTo("http://localhost:8081");
+    }
+
+    @Test
+    void treatsBlankValuesAsNotSet() {
+        var settings = TestSettings.settings(Map.of("bootstrap-servers", "", "kafka-api-key", " "));
+
+        assertThat(settings.cloud()).isFalse();
+        assertThat(settings.bootstrapServers()).isEqualTo("localhost:9092");
+    }
+
+    @Test
+    void readsTheRunInputs() {
+        var settings = TestSettings.settings(Map.of("seed", "7", "rate-events-per-sec", "100",
+                "from-date", "2025-03-01", "to-date", "2025-03-01"));
+
+        assertThat(settings.seed()).isEqualTo(7);
+        assertThat(settings.ratePerSecond()).isEqualTo(100);
+        assertThat(settings.from()).isEqualTo(settings.to()).isEqualTo(LocalDate.of(2025, 3, 1));
+    }
+
+    @Test
+    void rejectsAReversedRange() {
+        assertRejected(Map.of("from-date", "2026-11-30", "to-date", "2026-11-01"), "ADAPTER_FROM_DATE");
+    }
+
+    @Test
+    void rejectsARangeEntirelyOutsideTheData() {
+        assertRejected(Map.of("from-date", "2024-01-01", "to-date", "2024-12-31"), "outside the data");
+        assertRejected(Map.of("from-date", "2027-01-01", "to-date", "2027-01-02"), "outside the data");
+    }
+
+    @Test
+    void acceptsARangeThatOnlyOverlapsTheData() {
+        var settings = TestSettings.settings(Map.of("from-date", "2024-12-01", "to-date", "2025-01-02"));
+
+        assertThat(settings.from()).isEqualTo(LocalDate.of(2024, 12, 1));
+    }
+
+    @Test
+    void rejectsUnparsableValues() {
+        assertRejected(Map.of("seed", "abc"), "ADAPTER_SEED");
+        assertRejected(Map.of("rate-events-per-sec", "-1"), "ADAPTER_RATE_EVENTS_PER_SEC");
+        assertRejected(Map.of("from-date", "24/11/2026"), "ADAPTER_FROM_DATE");
+    }
+
+    @Test
+    void rejectsADataDirectoryWithoutSalesFiles(@TempDir Path empty) throws IOException {
+        Files.writeString(empty.resolve("notes.txt"), "x");
+
+        assertRejected(Map.of("data-dir", empty.toString()), "ADAPTER_DATA_DIR");
+        assertRejected(Map.of("data-dir", empty.resolve("missing").toString()), "ADAPTER_DATA_DIR");
+    }
+
+    private static void assertRejected(Map<String, String> values, String message) {
+        assertThatThrownBy(() -> TestSettings.settings(values))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining(message);
+    }
+}

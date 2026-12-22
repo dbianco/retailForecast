@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: pos-adapter
+  config:
+    # Optional KEY=value file at the repository root. Tests point ADAPTER_ENV_FILE at a file that does not exist.
+    import: "optional:file:${ADAPTER_ENV_FILE:.env}[.properties]"
+  main:
+    web-application-type: none
+    banner-mode: off
+    # The adapter registers its own JVM hook (ShutdownCoordinator), which decides the exit status.
+    register-shutdown-hook: false
+
+logging:
+  # Otherwise Spring Boot stops the logging system on SIGTERM, while the run is still draining.
+  register-shutdown-hook: false
+  structured:
+    format:
+      console: logstash
+  level:
+    # The client libraries dump their whole configuration at INFO.
+    org.apache.kafka: warn
+    io.confluent: warn
+
+# Defaults and validation live in AdapterProperties. An empty value means "not set".
+adapter:
+  seed: "${ADAPTER_SEED:}"
+  rate-events-per-sec: "${ADAPTER_RATE_EVENTS_PER_SEC:}"
+  from-date: "${ADAPTER_FROM_DATE:}"
+  to-date: "${ADAPTER_TO_DATE:}"
+  data-dir: "${ADAPTER_DATA_DIR:}"
+  bootstrap-servers: "${KAFKA_BOOTSTRAP_SERVERS:}"
+  topic: "${KAFKA_TOPIC_SALES:}"
+  schema-registry-url: "${SCHEMA_REGISTRY_URL:}"
+  kafka-api-key: "${KAFKA_API_KEY:}"
+  kafka-api-secret: "${KAFKA_API_SECRET:}"
+  schema-registry-api-key: "${SCHEMA_REGISTRY_API_KEY:}"
+  schema-registry-api-secret: "${SCHEMA_REGISTRY_API_SECRET:}"

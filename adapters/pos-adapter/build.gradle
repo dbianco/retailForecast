@@ -1,0 +1,72 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.5.16'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.retailforecast'
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://packages.confluent.io/maven/'
+        content { includeGroup 'io.confluent' }
+    }
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter'
+    // The version comes from the Spring Boot BOM, not from the Confluent build the serializer declares.
+    implementation 'org.apache.kafka:kafka-clients'
+    implementation 'io.confluent:kafka-avro-serializer:7.9.9'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+def contract = rootProject.file('contracts/events/retail.sales.line.v1.avsc')
+
+tasks.named('processResources') {
+    from(contract) { into 'contracts' }
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    workingDir = rootDir
+    inputs.dir(rootProject.file('contracts'))
+    inputs.dir(rootProject.file('data/sales'))
+    inputs.property('ci', providers.environmentVariable('CI').orElse(''))
+    inputs.property('contractBaselineDir', providers.environmentVariable('CONTRACT_BASELINE_DIR').orElse(''))
+    // The local baseline compare reads a file outside Gradle's input tracking; force the task to re-run
+    // so a developer who moves/edits the baseline does not see a stale cached pass.
+    outputs.upToDateWhen { false }
+    // Tests must never read a developer's .env.
+    environment 'ADAPTER_ENV_FILE', 'build/no-such.env'
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+        showStandardStreams = false
+    }
+}
+
+tasks.named('bootRun') {
+    workingDir = rootDir
+}
+
+tasks.register('printEvents', JavaExec) {
+    group = 'application'
+    description = 'Prints events from the LOCAL broker with decimals as numbers.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.retailforecast.pos.tools.PrintEvents'
+    systemProperty 'logback.configurationFile', 'logback-print-events.xml'
+    workingDir = rootDir
+}
+
+springBoot {
+    mainClass = 'com.retailforecast.pos.PosAdapterApplication'
+}

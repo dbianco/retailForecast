@@ -1,0 +1,4 @@
+rootProject.name = 'retail-forecast'
+
+include ':pos-adapter'
+project(':pos-adapter').projectDir = file('adapters/pos-adapter')

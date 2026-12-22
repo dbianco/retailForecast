@@ -43,3 +43,11 @@ mlruns/
 
 # Coverage data
 .coverage
+
+# JVM adapter (F11): the Gradle wrapper jar must be committed despite *.jar above
+!gradle/wrapper/gradle-wrapper.jar
+build/
+.gradle/
+
+# Cloud credentials
+.env
