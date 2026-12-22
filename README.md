@@ -308,6 +308,8 @@ Daily error stays high because the synthetic sales carry deliberate day-to-day n
 
 The whole example runs in about 45 minutes: Databricks Free Edition for the lakehouse, and Docker on a laptop for Odoo. Everything uses the catalog `workspace` that Free Edition creates. On a full workspace, replace it with a catalog you can write to.
 
+**Accounts you need up front.** Track A (F1-F10) needs a Databricks Free Edition account only. Track B (F11-F16, planned; see [docs/plan.md](docs/plan.md)) also needs a Confluent Cloud account on the free tier (Basic cluster, first eCKU free, Schema Registry included). Sign up at [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and [Confluent Cloud](https://www.confluent.io/get-started/) before starting Track B. Datadog is optional: Track B's F13 runs a committed local Prometheus + Grafana stack as the primary observability path, so you can skip the Datadog account unless you already have a paid plan and want to see the real-stack view.
+
 **Databricks setup and sales data**
 
 1. Sign up for [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and open the workspace.
