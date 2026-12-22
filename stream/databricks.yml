@@ -1,0 +1,67 @@
+# F12: the workspace stream ingest, in its own bundle so the daily demo (../databricks.yml) deploys without a service
+# principal or secrets. **Not deployed or run yet.**
+#
+# Before deploying: a service principal used by nothing else, the secret scope `retail_stream` and the Confluent setup
+# (README, "Streaming ingest"). `stream_service_principal` has no default:
+#
+#   export BUNDLE_VAR_stream_service_principal=<application id>
+#   databricks bundle deploy        # from this folder
+#   databricks bundle run retail_stream_pipeline --no-wait     # make f12-start-stream
+#   databricks bundle run stream_reconciliation                # once the table exists
+#
+# Free Edition allows one active pipeline per type: stop this one before `retail_daily` (make f12-stop-stream).
+
+bundle:
+  name: retail-stream
+
+# The sources live beside the main bundle's, outside this folder.
+sync:
+  paths:
+    - ../src
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds the schema, as in the main bundle
+    default: workspace
+  schema:
+    description: Schema of the retail demo, as in the main bundle
+    default: retail_demo
+  stream_service_principal:
+    description: Application id of the service principal the stream pipeline runs as
+
+resources:
+  pipelines:
+    retail_stream_pipeline:
+      name: retail_stream_pipeline
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      serverless: true
+      continuous: true
+      channel: CURRENT
+      run_as:
+        service_principal_name: ${var.stream_service_principal}
+      # Added to sys.path, so the pipeline imports the shared modules
+      root_path: ../src
+      libraries:
+        - file:
+            path: ../src/pipeline/retail_stream_pipeline.py
+      environment:
+        dependencies:
+          - "confluent-kafka[avro,schemaregistry]==2.16.2"
+
+  jobs:
+    # On demand, as the deploying user (see the header of the SQL file for the privileges). Not part of retail_daily.
+    stream_reconciliation:
+      name: retail-stream-reconciliation
+      tasks:
+        - task_key: reconciliation_views
+          notebook_task:
+            notebook_path: ../src/01c_stream_reconciliation.sql
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+
+targets:
+  dev:
+    mode: development
+    default: true

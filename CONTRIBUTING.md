@@ -18,6 +18,20 @@ ruff check .                          # Python lint
 sqlfluff lint src                     # SQL lint (Databricks dialect)
 pytest                                # tests, about 10 seconds (includes the DuckDB SQL tests)
 databricks bundle validate            # needs `databricks auth login`
+(cd stream && databricks bundle validate --var stream_service_principal=00000000-0000-0000-0000-000000000000)
+```
+
+There are two bundles: the daily demo (`databricks.yml`) and the stream ingest (`stream/databricks.yml`, F12).
+`bundle-validate` checks both; the all-zero principal is a placeholder for validation and is never deployed.
+
+The stream ingest's decoder, settings, lag and SQL tests (`tests/test_stream_*.py`) run with the rest; CI installs no
+Spark. Its integration test (Spark, Docker Kafka and Schema Registry) is skipped unless `STREAM_IT=1`; run it by hand
+after changing `src/stream_*.py` or `src/01b_stream_ingest.py`:
+
+```bash
+pip install -r requirements-stream.txt -r requirements-test.txt   # and a JDK 17, 21 or 25.0.3+ in JAVA_HOME
+docker compose -f docker-compose.kafka.yml up -d --wait
+make f12-it
 ```
 
 `bundle-validate` also validates the dashboard resource (`src/dashboards/retail_sales_demand.lvdash.json`), and

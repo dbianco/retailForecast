@@ -387,7 +387,100 @@ docker compose -f docker-compose.kafka.yml up -d --wait
 ./gradlew :pos-adapter:bootRun
 ```
 
-[`adapters/pos-adapter/README.md`](adapters/pos-adapter/README.md) covers consuming the events, the configuration, changing the event contract and publishing to Confluent Cloud (not yet run against a cloud cluster). Nothing in Databricks reads these events yet (F12).
+[`adapters/pos-adapter/README.md`](adapters/pos-adapter/README.md) covers consuming the events, the configuration, changing the event contract and publishing to Confluent Cloud (not yet run against a cloud cluster). The next section ingests these events.
+
+## Streaming ingest (F12)
+
+Spark reads the topic `retail.sales.line.v1` and appends one row per Kafka record to a table `bronze_sales_stream`, which is then checked against the daily batch. Gold tables, the forecast and the dashboard are not fed from the stream: the batch stays the system of record.
+
+There are two paths. **The local one is the accepted tutorial path.** The workspace one is written but **has not been run** in a workspace or against Confluent Cloud (see [gates](specs/012-spark-stream-ingest/gates.md)).
+
+### Local
+
+**Prerequisites:** Docker (with Compose), Python 3.11 or newer, `make`, and a JDK **17, 21 or 25.0.3 or newer 25** in `JAVA_HOME` (Spark does not run on 27; 21 or 25 also serve the adapter). Run everything from the repository root.
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-stream.txt
+export JAVA_HOME=<path to the JDK>                    # macOS: $(/usr/libexec/java_home -v 25)
+docker compose -f docker-compose.kafka.yml up -d --wait
+make f12-local                                        # terminal 1: stays running, Ctrl+C stops it
+```
+
+```bash
+# terminal 2 (same venv and JAVA_HOME): publish one business day, then check it
+ADAPTER_FROM_DATE=2026-11-26 ADAPTER_TO_DATE=2026-11-26 ./gradlew :pos-adapter:bootRun
+# wait until terminal 1 logs "batch N done, ... rows in the table" (about 30 seconds after publishing)
+make f12-reconcile                                    # rows in the table, then batch against stream: expect 0 bad rows
+make f12-lag                                          # age of the newest processed record, records waiting
+```
+
+- The **first run downloads jars** (about 100 MB, into `tmp/stream/ivy`) before the ingest logs `reading topic`, which can take a few minutes; later runs need no network. Events published meanwhile are read once it starts.
+- Data, checkpoint and `status.json` are under `tmp/stream` (ignored by git; `STREAM_DIR` moves it).
+- **Busy port 8081 or 9092:** export the variables of [the adapter README](adapters/pos-adapter/README.md) (`KAFKA_PORT`, `SCHEMA_REGISTRY_PORT`, `KAFKA_BOOTSTRAP_SERVERS`, `SCHEMA_REGISTRY_URL`) in **both** terminals.
+- The table is at `tmp/stream/bronze_sales_stream`. A record that cannot be decoded is kept there with `decode_error` and `raw_value`; it does not stop the stream, and `make f12-reconcile` counts such rows. A registry that does not answer does stop it (exit 1), without advancing.
+- `make f12-reconcile` runs the same `SELECT` as the workspace view, over the local table and `data/sales/`. Only days with events are compared, so a partly published day shows as bad. Keep one adapter seed per topic: another seed makes new basket ids and the day is counted twice.
+- `make f12-lag` prints one JSON object ([contract](specs/012-spark-stream-ingest/contracts/lag.md)). The age also grows when nothing is being published; `records_waiting` tells the two apart.
+- **Reset** with `make f12-reset` (table, checkpoint and status; the jars stay). Do it after every `docker compose down`: the ingest stops with `data loss` when the topic no longer holds its stored position, and a recreated topic whose offsets have already passed that position may not be noticed.
+- `make f12-it` runs the integration test (stack up, same venv plus `pip install -r requirements-test.txt`).
+- Plaintext or authenticated is chosen from the environment or `.env`, with the adapter's variable names.
+
+### Workspace (not run)
+
+A continuous serverless Lakeflow pipeline, `retail_stream_pipeline`, reads Confluent Cloud into `<catalog>.<schema>.bronze_sales_stream`; it is in its own bundle, [`stream/databricks.yml`](stream/databricks.yml), so the daily demo does not need it. **None of the steps below has been run**; correct them on first use. Whether Free Edition can reach Confluent Cloud, and accepts a continuous pipeline and a service principal as `run_as`, is not known yet.
+
+1. **Confluent Cloud** (administrator, once; see also [the adapter README](adapters/pos-adapter/README.md) for the cluster and topic):
+
+   ```bash
+   confluent kafka topic update retail.sales.line.v1 --config message.timestamp.type=LogAppendTime
+   confluent iam service-account create retail-stream-ingest --description "Stream ingest, read only"
+   confluent kafka acl create --allow --service-account <sa-id> --operations read,describe --topic retail.sales.line.v1
+   confluent kafka acl create --allow --service-account <sa-id> --operations read --consumer-group spark-kafka- --prefix
+   confluent iam rbac role-binding create --principal User:<sa-id> --role DeveloperRead \
+     --resource Subject:retail.sales.line.v1-value --environment <env-id> --schema-registry-cluster <lsrc-id>
+   ```
+
+   Then create one Kafka and one Schema Registry API key for that account.
+
+2. **Service principal**, used by nothing else, and its secrets. The person deploying needs the role to use it.
+
+   ```sql
+   GRANT USE CATALOG ON CATALOG workspace TO `<application-id>`;
+   GRANT USE SCHEMA, CREATE TABLE ON SCHEMA workspace.retail_demo TO `<application-id>`;
+   ```
+
+   ```bash
+   databricks secrets create-scope retail_stream
+   for key in kafka_bootstrap_servers kafka_api_key kafka_api_secret \
+              schema_registry_url schema_registry_api_key schema_registry_api_secret; do
+     databricks secrets put-secret retail_stream "$key"     # prompts for the value
+   done
+   databricks secrets put-acl retail_stream <application-id> READ
+   ```
+
+   The pipeline creates and therefore owns the table (ownership also allows dropping it).
+
+3. **Deploy and start**, after the main bundle has run once (groups, F7 functions, `dim_store`, `silver_sales`):
+
+   ```bash
+   export BUNDLE_VAR_stream_service_principal=<application-id>
+   (cd stream && databricks bundle deploy)
+   make f12-start-stream
+   (cd stream && databricks bundle run stream_reconciliation)     # once the table exists
+   make f12-lag SOURCE=workspace WAREHOUSE_ID=<id>
+   ```
+
+   `stream_reconciliation` creates `v_sales_batch_vs_stream` (region-filtered) and `v_sales_stream_status` (HQ). Run it as the identity that deploys and runs `retail_daily` (owner of the schema, `silver_sales` and `dim_store`), in `retail-hq`; another identity needs `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE` on the schema, `SELECT` on `silver_sales` and `dim_store`, and `MANAGE` plus `SELECT` on `bronze_sales_stream`. The lag command needs a `retail-hq` login, and the cloud Kafka variables in `.env` for `records_waiting`.
+
+**Stop the stream before every `retail_daily` run and start it afterwards.** Free Edition allows one active pipeline per type, so the batch refresh may not be able to start while the stream runs:
+
+```bash
+make f12-stop-stream
+databricks bundle run retail_daily
+make f12-start-stream
+```
+
+The restarted stream reads what was published meanwhile, as long as the topic still holds it (7 days by default). If the daily job is unpaused, this is a manual step around its schedule. **Stop the stream when a demo ends**: a continuous pipeline uses the daily compute quota, and exceeding it stops all compute for the day. A deploy may start a continuous pipeline by itself.
 
 ## Files and next steps
 
@@ -412,6 +505,8 @@ The code and data in this repository:
 | adapters/pos-adapter/ | Spring Boot point-of-sale adapter publishing sales line events to Kafka (Gradle, root `settings.gradle`) |
 | contracts/events/ | Canonical event contracts: Avro, with a JSON Schema copy |
 | docker-compose.kafka.yml | Local Kafka broker and schema registry |
+| src/01b\_stream\_ingest.py, src/stream\_\*.py, Makefile | Local stream ingest, its decoder, local reconciliation and lag |
+| src/pipeline/retail\_stream\_pipeline.py, src/01c\_stream\_reconciliation.sql, stream/ | Workspace stream pipeline, reconciliation views and their bundle (not run yet) |
 | src/generate\_data\_lib.py | Generator logic, imported by the notebook and the tests |
 | odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
 | odoo/seed\_odoo\_crm.py | Loads synthetic B2B CRM data into Odoo through the JSON-2 API |

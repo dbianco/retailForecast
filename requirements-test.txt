@@ -13,3 +13,5 @@ PyYAML==6.0.2
 # Forecast review app (F9): its Postgres tests run when REVIEW_TEST_DSN is set; streamlit is for the screen test
 psycopg[binary,pool]==3.3.10
 streamlit==1.69.0
+# Stream ingest (F12): the decoder and lag tests; same pin as requirements-stream.txt, no Spark
+confluent-kafka[avro,schemaregistry]==2.16.2

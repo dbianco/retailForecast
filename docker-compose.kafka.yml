@@ -34,9 +34,16 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-    command: >-
-      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists
-      --topic retail.sales.line.v1 --partitions 6 --replication-factor 1
+    # LogAppendTime (F12): the record timestamp is the broker's receive time, so the ingest lag is real. The second
+    # command applies it to a topic that already existed.
+    entrypoint: ["bash", "-ec"]
+    command:
+      - >-
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists
+        --topic retail.sales.line.v1 --partitions 6 --replication-factor 1
+        --config message.timestamp.type=LogAppendTime &&
+        kafka-configs --bootstrap-server kafka:29092 --alter --entity-type topics
+        --entity-name retail.sales.line.v1 --add-config message.timestamp.type=LogAppendTime
 
   schema-registry:
     image: confluentinc/cp-schema-registry:7.9.9

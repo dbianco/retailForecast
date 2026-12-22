@@ -243,3 +243,41 @@ def filtered_rows(con: duckdb.DuckDBPyConnection, table: str):
     select = f"SELECT * REPLACE ({replace})" if replace else "SELECT *"
     function, column = filters[table]
     return con.execute(f"{select} FROM {table} WHERE {function}({column})").df()
+
+
+# --- Stream reconciliation (F12) ---
+
+STREAM_RECONCILIATION_SQL = ROOT / "src" / "01c_stream_reconciliation.sql"
+_DUCKDB_TYPES = {"binary": "BLOB", "string": "VARCHAR", "timestamp": "TIMESTAMPTZ"}
+
+
+def build_stream_reconciliation_db(
+    events: list[dict], sales: list[tuple], stores: list[tuple], bronze_columns, comparison_only: bool = False,
+):
+    """``bronze_sales_stream`` from ``events`` (missing columns are NULL), ``silver_sales`` from ``sales`` rows
+    ``(sale_date, store_id, product_id, units_sold, net_revenue)`` and ``dim_store`` from ``(store_id, region)``.
+
+    Unless ``comparison_only``, the views of ``01c_stream_reconciliation.sql`` are created (``USE`` and ``GRANT``
+    are skipped).
+    """
+    con = _new_workspace()
+    con.execute("CREATE OR REPLACE MACRO unix_millis(ts) AS epoch_ms(ts)")
+    con.execute("CREATE OR REPLACE MACRO date_from_unix_date(n) AS DATE '1970-01-01' + CAST(n AS INTEGER)")
+    columns = ", ".join(f"{name} {_DUCKDB_TYPES.get(kind, kind)}" for name, kind in bronze_columns)
+    con.execute(f"CREATE TABLE bronze_sales_stream ({columns})")
+    for event in events:
+        names = ", ".join(event)
+        con.execute(f"INSERT INTO bronze_sales_stream ({names}) VALUES ({', '.join('?' * len(event))})", list(event.values()))
+    con.execute(
+        "CREATE TABLE silver_sales (sale_date DATE, store_id VARCHAR, product_id VARCHAR, units_sold INT, net_revenue DOUBLE)")
+    for row in sales:
+        con.execute("INSERT INTO silver_sales VALUES (?, ?, ?, ?, ?)", list(row))
+    con.execute("CREATE TABLE dim_store (store_id VARCHAR, region VARCHAR)")
+    for row in stores:
+        con.execute("INSERT INTO dim_store VALUES (?, ?)", list(row))
+    load_access_functions(con)
+    if not comparison_only:
+        for statement in split_notebook_statements(STREAM_RECONCILIATION_SQL):
+            if not re.match(r"(USE|GRANT)\b", statement):
+                con.execute(adapt(statement))
+    return con

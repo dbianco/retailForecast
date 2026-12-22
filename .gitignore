@@ -51,3 +51,6 @@ build/
 
 # Cloud credentials
 .env
+
+# Local stream ingest data, progress and jar cache (F12)
+tmp/

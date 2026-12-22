@@ -155,3 +155,11 @@ jobs:
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      # The stream bundle (F12) has its own definition. The principal is a placeholder for validation only: never deployed.
+      - name: Validate stream bundle
+        if: env.CAN_USE_SECRETS == 'true'
+        run: databricks bundle validate --var stream_service_principal=00000000-0000-0000-0000-000000000000
+        working-directory: stream
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
