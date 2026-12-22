@@ -50,7 +50,28 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
 - Retail revenue (point of sale) and B2B contract value are different measures: never add them together;
   show them side by side.
 - Round money to whole dollars and percentages to one decimal.
+- Results are limited to the regions of the person asking (stores, sales, forecasts, stock and B2B records). An empty or
+  partial result can mean that they have no access to that region, not that there is no data: say so, and never present a
+  total over the visible rows as the total of the whole chain. Promotions, promotion lift, products and B2B data-quality
+  counts cover the whole chain.
 ```
+
+## Sharing and region-based access
+
+Set this up after the row filters and grants are in place (job task `apply_access`; see the README, "Access control"). Genie
+runs each query with the asker's permissions, so the filters apply per user. None of this has been run in a workspace yet.
+
+1. **Share the space** with the seven groups: `retail-hq`, `retail-region-amba`, `retail-region-centro`,
+   `retail-region-cuyo`, `retail-region-noa`, `retail-region-patagonia` and `retail-region-costa`. A user in none of them
+   gets no access to the space.
+2. **Turn prompt matching off** where it could show another region's values. Its sample values are read with the *author's*
+   permissions and shared with everyone who uses the space. In **Configure > Sources**, open a table, click the pencil next
+   to a column, then **Advanced**, and turn **Format assistance** off (this also turns entity matching off). Do it for every
+   column of `gold_stock_cover` and `sales_metrics`: per the
+   [knowledge store documentation](https://docs.databricks.com/aws/en/genie/knowledge-store), Genie does not exclude views
+   over filtered tables by itself. Tables with a row filter are excluded automatically; check that no column of one of them
+   still shows Format assistance or Entity matching.
+3. **Recreate a space that was set up before the filters**, so that no value sampled earlier stays in it.
 
 ## Sample questions (shown to users)
 

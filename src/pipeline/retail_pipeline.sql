@@ -1,6 +1,7 @@
 -- Lakeflow Spark Declarative Pipeline: raw CSV files -> bronze -> silver -> gold
 -- Pipeline settings: catalog = workspace, schema = retail_demo, serverless.
 -- Tables below are created in that catalog and schema.
+-- Row filters (F7) name functions that src/05_access_control.sql must create before the pipeline runs.
 
 -- ============ BRONZE: raw data as it arrived ============
 
@@ -72,6 +73,7 @@ FROM STREAM(bronze_inventory);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_store
 COMMENT 'Stores: location, region, format and size'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_region ON (region)
 AS SELECT
   store_id,
   store_name,
@@ -113,6 +115,7 @@ CREATE OR REFRESH MATERIALIZED VIEW gold_daily_sales (
   CONSTRAINT product_in_dim_product EXPECT (product_name IS NOT NULL)
 )
 COMMENT 'One row per day, store and product with revenue, cost and gross margin in USD. Main table for dashboards and Genie'
+WITH ROW FILTER ${catalog}.${schema}.retail_can_see_region ON (region)
 AS SELECT
   s.sale_date,
   s.store_id,

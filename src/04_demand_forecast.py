@@ -156,6 +156,8 @@ if not 0.75 <= metrics["interval_coverage"] <= 0.85:
     print(f"WARNING: interval coverage {metrics['interval_coverage']:.3f} is outside the 0.75 to 0.85 target; "
           "tune the quantile models in forecast_lib.py")
 
+# The region column carries the row filter of 05c_apply_access.sql (region-based access)
+accuracy = accuracy.merge(stores[["store_id", "region"]], on="store_id", how="left")
 (spark.createDataFrame(accuracy)
     .write.mode("overwrite").option("overwriteSchema", "true")
     .saveAsTable(fq("forecast_accuracy")))
@@ -259,12 +261,15 @@ forecast["created_at"] = datetime.now(timezone.utc)
 forecast["run_id"] = run.info.run_id  # MLflow run of the final training: ties every forecast row to its run
 
 # Known units per store, category and day: the next 28 days (all contracts today) and the 28 backtest days (contracts known at the cutoff)
-KNOWN_UNITS_SCHEMA = "store_id STRING, category STRING, sale_date DATE, b2b_units DOUBLE, contract_count INT, run_id STRING"
+KNOWN_UNITS_SCHEMA = ("store_id STRING, category STRING, sale_date DATE, b2b_units DOUBLE, contract_count INT, run_id STRING, "
+                      "region STRING")
 known_units = pd.concat([backtest_known, live_known], ignore_index=True)
 known_units["sale_date"] = known_units["sale_date"].dt.date
 known_units["contract_count"] = known_units["contract_count"].astype("int32")
 known_units["run_id"] = run.info.run_id
-(spark.createDataFrame(known_units[["store_id", "category", "sale_date", "b2b_units", "contract_count", "run_id"]], schema=KNOWN_UNITS_SCHEMA)
+known_units = known_units.merge(stores[["store_id", "region"]], on="store_id", how="left")  # for the row filter
+known_columns = ["store_id", "category", "sale_date", "b2b_units", "contract_count", "run_id", "region"]
+(spark.createDataFrame(known_units[known_columns], schema=KNOWN_UNITS_SCHEMA)
     .write.mode("overwrite").option("overwriteSchema", "true")
     .saveAsTable(fq("gold_b2b_known_units")))
 
@@ -307,6 +312,7 @@ display(spark.table(fq("gold_demand_forecast")).groupBy("category").sum("forecas
 # verify, so a silent regression surfaces instead of writing a forecast
 # table that the dashboard cannot resolve via @champion.
 from databricks.sdk import WorkspaceClient
+
 _workspace = WorkspaceClient()
 
 

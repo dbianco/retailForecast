@@ -59,7 +59,7 @@ The generator builds in realistic patterns so the dashboard and the model have s
 | Odoo model | Records | Fields extracted |
 | --- | --- | --- |
 | crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, x\_contract\_start (when the field exists), write\_date |
-| res.partner (companies) | 151 | name, city, country, industry tag, write\_date |
+| res.partner (companies) | 151 | name, email, city, country, industry tag, write\_date |
 | crm.tag, res.partner.category | 12, 7 | store tags, industry tags |
 
 Win rates differ by design so the analysis has something to find. Cafes win 69% of the time and schools 28%. By region, Patagonia wins 59% and Costa 35%. Price and competitors explain two thirds of lost deals.
@@ -109,6 +109,38 @@ In the pipeline, `bronze_odoo_id_snapshots` keeps every snapshot, `crm_latest_sn
 | Gold | gold\_store\_b2b\_monthly | Materialized view | Per store and month: retail revenue from gold\_daily\_sales next to B2B deals won, lost and their contract value |
 
 The last table is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
+
+## Access control
+
+Regional managers see only their own region's stores and B2B accounts, through Unity Catalog row filters, a column mask and object-by-object grants. The design is in [specs/008-region-row-filters](specs/008-region-row-filters/plan.md).
+
+**Status: not verified in a workspace.** The SQL was checked in DuckDB, which has no row filters, masks, groups or grants. None of the platform checks in [research.md](specs/008-region-row-filters/research.md) (gates G1 to G7) has been run, including whether Databricks Free Edition supports these groups, row filters, column masks and extra non-admin users. Do not rely on the restriction until the acceptance run in [quickstart.md](specs/008-region-row-filters/quickstart.md) has passed with real non-admin users.
+
+**Groups.** A workspace admin creates seven account groups, from the workspace settings, and fills them: `retail-hq` and `retail-region-<region>` (`amba`, `centro`, `cuyo`, `noa`, `patagonia`, `costa`). The setup creates no users or groups.
+
+| Who | Sees |
+| --- | --- |
+| Member of `retail-hq` | Everything in the granted objects, customer email included |
+| Member of one or more region groups | Rows of those regions; customer email as `***` |
+| Any other account user | The filtered objects with zero rows; no access to the chain-wide objects |
+
+- **Filtered objects:** `dim_store`, `gold_daily_sales` (and so `sales_metrics`), `gold_crm_opportunities`, `gold_store_b2b_monthly`, `gold_b2b_contracts`, `dim_crm_customer`, `gold_demand_forecast`, `gold_demand_forecast_history`, `forecast_accuracy`, `gold_b2b_known_units` and `gold_stock_cover`. A row without a known region is visible to HQ only. A customer is visible to every region where it has an opportunity; one with none, to HQ only.
+- **Chain-wide objects:** `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality` and `replenishment_params`. This is an accepted exposure: a regional user sees promotion lift averaged over all stores, including rows whose promotion ran in one region only (so those figures are that region's), and other regions' planned promotions.
+- **Not granted:** the raw volume, the bronze and silver tables, `crm_latest_snapshot`, `dim_crm_tag`, `dim_crm_industry` and `gold_crm_deleted_records`. The setup does not revoke anything: check that the test users have no inherited `SELECT` or `READ VOLUME` with `SHOW GRANTS ON CATALOG workspace`, `SHOW GRANTS ON SCHEMA workspace.retail_demo` and `SHOW GRANTS ON VOLUME workspace.retail_demo.raw`, and revoke it if they do.
+
+**How it is applied.** `src/05_access_control.sql` creates the functions before the pipeline. The pipeline tables declare their filter and the email mask in their definitions, `src/05_stock_cover.sql` filters its view, and `src/05c_apply_access.sql`, at the end of the job, filters the tables written by the forecast notebook, checks that the refresh was complete and grants `SELECT`. `databricks bundle run retail_daily` does all of it.
+
+**Requirements.** The seven groups must exist before `databricks bundle deploy` (the dashboard permissions name them) and before the job runs (the grants name them). The identity that deploys, owns the pipeline and runs the job must be in `retail-hq`: a refresh reads filtered tables with the owner's groups. The job stops at its first access task if the job identity is not, and at the last one if the tables came out partial.
+
+**How to verify.** Record HQ row counts and totals before deploying, then follow the acceptance table in [quickstart.md](specs/008-region-row-filters/quickstart.md) signed in as three non-admin users: one region only, `retail-hq` only and no group. Results obtained as a workspace admin or table owner do not count. Run the job twice and check that the filters survive the second run.
+
+**Open platform questions** (and what to do if the check fails):
+
+- Whether querying a filtered table needs `EXECUTE` on the functions (G2). None is granted.
+- Whether `is_account_group_member` works inside the `exists` lambda of `retail_can_see_any_region` (G3). If not, list the six regions with `array_contains`.
+- Whether overwriting a table from the forecast notebook keeps its filter and grants (G5). If not, a regional user could read every region between the write and `apply_access`: revoke `SELECT` before each write.
+- Whether `sales_metrics` and `gold_stock_cover` give a regional user filtered results (G6). If not, the design must change.
+- Whether an already deployed pipeline accepts the new clauses on its existing materialized views (G7). If not, run one full refresh.
 
 ## Stock cover and low-cover alert
 
@@ -204,7 +236,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 1. Sign up for [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and open the workspace.
 2. Add this repository as a Git folder, or import its files. Keep `forecast_lib.py` next to the forecast notebook.
-3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`. Skip if you plan to use the bundle in step 13 — the `setup_schema` task runs this notebook idempotently.
+3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`. Then create the groups of "Access control" and run `src/05_access_control.sql` as a member of `retail-hq`: the pipeline needs its functions. Skip both if you plan to use the bundle in step 13 — the `setup_schema` and `access_functions` tasks run these notebooks idempotently (the groups are still needed).
 4. Run `src/01_generate_data.py`: writes about 13 MB of sales CSV files into the volume. Skip if you plan to use the bundle in step 13 — the `seed_data` task runs this notebook idempotently.
 
 **Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`, or let the bundle do it — the `seed_odoo` task in step 13 copies them from the bundle workspace files on every run)
@@ -212,15 +244,15 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 5. In `odoo/`, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` and `ODOO_ADMIN_PASSWORD`, run `docker compose up -d`, then create the database and install the CRM app with `docker compose run --rm odoo odoo -d retail_crm -i crm --stop-after-init` (the database manager page is disabled and the port is bound to localhost). Open http://localhost:8069.
 6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
 7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities, with their category tags and contract start dates. It creates the date field `x_contract_start`, which needs an administrator API key (and developer mode on some editions); it stops with a message when it cannot.
-8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel.
+8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel. On a workspace deployed from a real Odoo before F7, `dim_crm_customer.email` is NULL until a fresh extract re-ships res.partner: run the extract once with `--full` so every existing partner carries an email on the next pipeline run (`python odoo/odoo_extract.py --full --volume /Volumes/workspace/retail_demo/raw`).
 
 **Pipeline, model, dashboard and Genie**
 
 9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source. Under Advanced, Configuration, add the keys `catalog` = `workspace` and `schema` = `retail_demo`: the SQL reads the volume paths from them (`/Volumes/${catalog}/${schema}/raw/`; the bundle sets them for you). Run it.
-10. Run `src/02_metric_view.sql`, then `src/04_demand_forecast.py`.
+10. Run `src/02_metric_view.sql`, `src/04_demand_forecast.py`, `src/05_stock_cover.sql` and, last, `src/05c_apply_access.sql` (row filters and grants).
 11. Deploy the dashboard with `databricks bundle deploy` (it is part of the bundle, see "Dashboard and Genie"). It needs the tables of steps 9 and 10 to show data.
 12. Create the Genie space following `genie/genie_space_setup.md`.
-13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`. On a fresh workspace this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `access_functions` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → (`demand_forecast` → `stock_cover`, and `metric_view`) → `apply_access`. On a fresh workspace with the groups in place this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end. The end-to-end runs reported below were made before the access tasks were added.
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
@@ -266,6 +298,7 @@ The code and data in this repository:
 | tests/test\_dashboard\_definition.py | CI check of the dashboard file and its consistency with the query file |
 | src/05\_stock\_cover.sql, src/05b\_low\_cover\_alert.sql | Notebook: views replenishment\_params and gold\_stock_cover; the low-cover alert query |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
+| src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
 | src/generate\_data\_lib.py | Generator logic, imported by the notebook and the tests |
 | odoo/docker-compose.yml | Odoo 19 Community and PostgreSQL 16 |
@@ -286,5 +319,5 @@ To turn this into a real pilot:
 - **Sales source:** replace the CSV files with the point-of-sale database through Lakeflow Connect, keeping the same silver and gold tables.
 - **Odoo at scale:** ingest Odoo's PostgreSQL database directly with the Lakeflow Connect PostgreSQL connector (Public Preview, change data capture). That needs network access from Databricks to the database and mapping Odoo's internal tables; the API extract avoids both.
 - **Schedule the extract:** run `odoo_extract.py` as a Lakeflow Job task in a workspace that can reach Odoo, instead of from a laptop.
-- **Access control:** add Unity Catalog row filters so each regional manager sees only their stores and B2B accounts.
+- **Access control:** run the platform checks and the acceptance run of the region-based access (see "Access control"); restrict who can write the data and manage the groups.
 - **Close the loop:** serve the model through Model Serving, or show the forecast in a Databricks App where planners adjust and approve orders.

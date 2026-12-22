@@ -5,8 +5,14 @@ The pipeline SQL targets Databricks, so each statement is adapted before it runs
   - ``[STREAM] read_files('/Volumes/.../raw/odoo/<folder>/')`` reads ``<fixtures>/odoo/<folder>/*.jsonl`` instead
   - ``_metadata.file_path`` becomes the DuckDB ``filename`` column
   - ``try_element_at(a, 1)`` becomes ``a[1]``, ``explode`` becomes ``unnest``, Spark ``DATEDIFF`` gets DuckDB's argument order
+  - ``WITH ROW FILTER``, column ``MASK`` and the typed column list of a materialized view are removed
+  - ``collect_set``, ``array_sort``, ``array()`` and ``exists(arr, x -> ...)`` become their DuckDB equivalents
 Everything else (``QUALIFY``, ``COUNT_IF``, ``GROUP BY ALL``) runs as written. Tables that the CRM file reads from the retail
 pipeline (``dim_store``, ``gold_daily_sales``) are created as small stubs.
+
+Access control (F7): the functions of ``src/05_access_control.sql`` become DuckDB macros, ``set_groups`` decides what
+``is_account_group_member`` answers, and ``filtered_rows`` applies the row filter and column mask that the SQL files declare
+for a table. DuckDB has neither, so this checks the logic of the functions and declarations, not the platform's enforcement.
 """
 from __future__ import annotations
 
@@ -21,13 +27,18 @@ PIPELINE_SQL = ROOT / "src" / "pipeline" / "crm_pipeline.sql"
 RETAIL_PIPELINE_SQL = ROOT / "src" / "pipeline" / "retail_pipeline.sql"
 STOCK_COVER_SQL = ROOT / "src" / "05_stock_cover.sql"
 LOW_COVER_ALERT_SQL = ROOT / "src" / "05b_low_cover_alert.sql"
+ACCESS_SQL = ROOT / "src" / "05_access_control.sql"
+APPLY_ACCESS_SQL = ROOT / "src" / "05c_apply_access.sql"
+DEFAULT_GROUPS = ("retail-hq",)
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "sql"
 VOLUME_PREFIX = "/Volumes/workspace/retail_demo/raw/"
 
 STUBS = """
-CREATE TABLE dim_store AS SELECT * FROM (VALUES ('S04', 'Nueva Cordoba', 'Centro')) AS t(store_id, store_name, region);
+CREATE TABLE dim_store AS SELECT * FROM (VALUES ('S04', 'Nueva Cordoba', 'Centro'), ('S01', 'Palermo', 'AMBA'))
+  AS t(store_id, store_name, region);
 CREATE TABLE gold_daily_sales AS
-  SELECT * FROM (VALUES ('S04', DATE '2026-12-01', 100.0)) AS t(store_id, sale_date, net_revenue);
+  SELECT * FROM (VALUES ('S04', DATE '2026-12-01', 100.0, 'Centro'), ('S01', DATE '2026-12-01', 250.0, 'AMBA'))
+  AS t(store_id, sale_date, net_revenue, region);
 """
 
 
@@ -52,10 +63,36 @@ def _strip_constraints(statement: str) -> str:
     return re.sub(r"^(CREATE TABLE\s+\w+)\s*\(\s*CONSTRAINT.*?\)\s*(?=COMMENT|AS\b)", r"\1 ", statement, flags=re.S)
 
 
+def _translate_exists(sql: str) -> str:
+    """Spark ``exists(array, x -> predicate)`` as ``(len(list_filter(array, x -> predicate)) > 0)``."""
+    pattern = re.compile(r"\bexists\(\s*(\w+)\s*,\s*(\w+)\s*->", flags=re.I)
+    while match := pattern.search(sql):
+        depth, end = 1, match.end()
+        while depth:  # find the parenthesis that closes exists(
+            depth += {"(": 1, ")": -1}.get(sql[end], 0)
+            end += 1
+        predicate = sql[match.end():end - 1]
+        array, variable = match.groups()
+        sql = f"{sql[:match.start()]}(len(list_filter({array}, {variable} ->{predicate})) > 0){sql[end:]}"
+    return sql
+
+
+def _translate_spark_functions(sql: str) -> str:
+    sql = re.sub(r"\bcollect_set\(([\w.]+)\)", r"list(DISTINCT \1) FILTER (WHERE \1 IS NOT NULL)", sql)
+    sql = sql.replace("array_sort(", "list_sort(")
+    sql = re.sub(r"\barray\(\)", "[]", sql)
+    return _translate_exists(sql)
+
+
 def adapt(statement: str, fixtures: Path = FIXTURES) -> str:
     s = statement.replace("${catalog}", "workspace").replace("${schema}", "retail_demo")  # bundle variables
     s = re.sub(r"CREATE OR REFRESH (STREAMING TABLE|MATERIALIZED VIEW)", "CREATE TABLE", s)
+    s = re.sub(r"\bWITH ROW FILTER\s+[\w.]+\s+ON\s*\(\s*\w+\s*\)", "", s)
+    s = re.sub(r"\s+MASK\s+[\w.]+", "", s)
     s = _strip_constraints(s)
+    # A typed column list (needed to declare a mask): names and types only, so it holds no parentheses
+    s = re.sub(r"^(CREATE TABLE\s+\w+)\s*\([^()]*\)\s*(?=COMMENT|AS\b)", r"\1 ", s)
+    s = _translate_spark_functions(s)
     s = re.sub(r"\bCOMMENT\s+'[^']*'", "", s)
     s = re.sub(
         r"(STREAM\s+)?read_files\(\s*('([^']+)')[^)]*\)",
@@ -79,6 +116,7 @@ def build_database(fixtures: Path = FIXTURES, sql_path: Path = PIPELINE_SQL) -> 
     con = duckdb.connect(":memory:")
     con.execute("SET TimeZone = 'UTC'")
     con.execute(STUBS)
+    load_access_functions(con)
     for statement in split_statements(Path(sql_path).read_text()):
         con.execute(adapt(statement, Path(fixtures)))
     return con
@@ -142,8 +180,61 @@ def build_stock_cover_db(
         f"forecast_units::DOUBLE AS forecast_units, forecast_p10::DOUBLE AS forecast_p10, forecast_p90::DOUBLE AS forecast_p90 "
         f"FROM read_csv_auto('{forecast_csv}')"
     )
-    con.execute(f"CREATE TABLE dim_store AS SELECT store_id, store_name FROM read_csv_auto('{stores_csv}')")
+    con.execute(f"CREATE TABLE dim_store AS SELECT store_id, store_name, region FROM read_csv_auto('{stores_csv}')")
     con.execute(f"CREATE TABLE dim_product AS SELECT product_id, product_name, category FROM read_csv_auto('{products_csv}')")
+    load_access_functions(con)
     for statement in split_notebook_statements(STOCK_COVER_SQL):
         con.execute(adapt(statement))
     return con
+
+
+# --- Access control (F7) ---
+
+def set_groups(con: duckdb.DuckDBPyConnection, groups) -> None:
+    """Make ``is_account_group_member`` answer for a user in ``groups`` (a literal list: DuckDB lambdas reject subqueries)."""
+    literal = ", ".join(f"'{g}'" for g in groups)
+    con.execute(f"CREATE OR REPLACE MACRO is_account_group_member(g) AS list_contains([{literal}]::VARCHAR[], g)")
+
+
+def load_access_functions(con: duckdb.DuckDBPyConnection, groups=DEFAULT_GROUPS) -> None:
+    """Create each SQL function of ``05_access_control.sql`` as a macro (its ``assert_true`` guard is skipped)."""
+    set_groups(con, groups)
+    con.execute("CREATE OR REPLACE MACRO assert_true(c, message) AS CASE WHEN c THEN NULL ELSE error(message) END")
+    for statement in split_notebook_statements(ACCESS_SQL):
+        match = re.match(
+            r"CREATE OR REPLACE FUNCTION\s+([\w.]+)\s*\(([^)]*)\)\s*RETURNS\s.*?\bRETURN\b(.*)$", statement, flags=re.S)
+        if not match:
+            continue
+        name, parameters, body = match.groups()
+        names = ", ".join(p.split()[0] for p in parameters.split(","))
+        con.execute(f"CREATE OR REPLACE MACRO {name.split('.')[-1]}({names}) AS {_translate_spark_functions(body)}")
+
+
+def access_rules() -> tuple[dict, dict]:
+    """Row filters ``{table: (function, column)}`` and masks ``{table: {column: function}}`` declared in the SQL files."""
+    filters, masks = {}, {}
+    for path in (RETAIL_PIPELINE_SQL, PIPELINE_SQL):
+        for statement in split_statements(path.read_text()):
+            view = re.match(r"CREATE OR REFRESH MATERIALIZED VIEW\s+(\w+)", statement)
+            if not view:
+                continue
+            row_filter = re.search(r"\bWITH ROW FILTER\s+([\w.${}]+)\s+ON\s*\(\s*(\w+)\s*\)", statement)
+            if row_filter:
+                filters[view.group(1)] = (row_filter.group(1).split(".")[-1], row_filter.group(2))
+            for column, function in re.findall(r"(\w+)\s+[\w<>]+\s+MASK\s+([\w.${}]+)", statement):
+                masks.setdefault(view.group(1), {})[column] = function.split(".")[-1]
+    for statement in split_notebook_statements(APPLY_ACCESS_SQL):
+        match = re.match(r"ALTER TABLE\s+([\w.]+)\s+SET ROW FILTER\s+([\w.]+)\s+ON\s*\(\s*(\w+)\s*\)", statement)
+        if match:
+            table, function, column = match.groups()
+            filters[table.split(".")[-1]] = (function.split(".")[-1], column)
+    return filters, masks
+
+
+def filtered_rows(con: duckdb.DuckDBPyConnection, table: str):
+    """``table`` as the current groups see it, as a DataFrame: declared row filter and column masks applied."""
+    filters, masks = access_rules()
+    replace = ", ".join(f"{function}({column}) AS {column}" for column, function in masks.get(table, {}).items())
+    select = f"SELECT * REPLACE ({replace})" if replace else "SELECT *"
+    function, column = filters[table]
+    return con.execute(f"{select} FROM {table} WHERE {function}({column})").df()
