@@ -10,3 +10,6 @@ pytest-cov==7.0.0
 duckdb==1.4.5
 # Access control tests read databricks.yml
 PyYAML==6.0.2
+# Forecast review app (F9): its Postgres tests run when REVIEW_TEST_DSN is set; streamlit is for the screen test
+psycopg[binary,pool]==3.3.10
+streamlit==1.69.0

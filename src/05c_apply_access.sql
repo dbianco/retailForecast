@@ -4,7 +4,8 @@
 -- MAGIC
 -- MAGIC Runs last, as the job task `apply_access`; every statement is safe to repeat. The pipeline tables declare their own
 -- MAGIC filters and `gold_stock_cover` filters in its view definition, so only the tables written by the forecast notebook are
--- MAGIC filtered here.
+-- MAGIC filtered here, plus `gold_forecast_approved` (F9), which is created here if missing so that it has its filter before
+-- MAGIC any grant; the job `06_sync_approvals.py` only inserts into it.
 -- MAGIC
 -- MAGIC A table is unreadable until it is granted here. Grants are made object by object, never on the schema or the volume:
 -- MAGIC
@@ -16,6 +17,25 @@
 -- Group names hold hyphens and a space, so they need backticks: sqlfluff's identifier-character rule does not apply here
 -- noqa: disable=RF05
 
+CREATE TABLE IF NOT EXISTS workspace.retail_demo.gold_forecast_approved (
+  store_id STRING,
+  region STRING,
+  category STRING,
+  week_start DATE,
+  model_value DOUBLE,
+  forecast_p10 DOUBLE,
+  forecast_p90 DOUBLE,
+  approved_value BIGINT,
+  was_adjusted BOOLEAN,
+  latest_reason STRING,
+  adjusted_by STRING,
+  adjusted_at TIMESTAMP,
+  approved_by STRING,
+  approved_at TIMESTAMP,
+  forecast_run_id STRING,
+  synced_at TIMESTAMP
+);
+
 ALTER TABLE workspace.retail_demo.gold_demand_forecast
 SET ROW FILTER workspace.retail_demo.retail_can_see_region ON (region);
 ALTER TABLE workspace.retail_demo.gold_demand_forecast_history
@@ -23,6 +43,8 @@ SET ROW FILTER workspace.retail_demo.retail_can_see_region ON (region);
 ALTER TABLE workspace.retail_demo.forecast_accuracy
 SET ROW FILTER workspace.retail_demo.retail_can_see_region ON (region);
 ALTER TABLE workspace.retail_demo.gold_b2b_known_units
+SET ROW FILTER workspace.retail_demo.retail_can_see_region ON (region);
+ALTER TABLE workspace.retail_demo.gold_forecast_approved
 SET ROW FILTER workspace.retail_demo.retail_can_see_region ON (region);
 
 -- COMMAND ----------
@@ -75,6 +97,7 @@ GRANT SELECT ON TABLE workspace.retail_demo.gold_demand_forecast TO `account use
 GRANT SELECT ON TABLE workspace.retail_demo.gold_demand_forecast_history TO `account users`;
 GRANT SELECT ON TABLE workspace.retail_demo.forecast_accuracy TO `account users`;
 GRANT SELECT ON TABLE workspace.retail_demo.gold_b2b_known_units TO `account users`;
+GRANT SELECT ON TABLE workspace.retail_demo.gold_forecast_approved TO `account users`;
 GRANT SELECT ON VIEW workspace.retail_demo.gold_stock_cover TO `account users`;
 GRANT SELECT ON VIEW workspace.retail_demo.sales_metrics TO `account users`;
 

@@ -142,6 +142,26 @@ Regional managers see only their own region's stores and B2B accounts, through U
 - Whether `sales_metrics` and `gold_stock_cover` give a regional user filtered results (G6). If not, the design must change.
 - Whether an already deployed pipeline accepts the new clauses on its existing materialized views (G7). If not, run one full refresh.
 
+## Forecast review and approval
+
+Planners adjust the weekly forecast per store and category with a reason, and approve it; the approved numbers reach `gold_forecast_approved`. Design: [specs/009-forecast-review-app](specs/009-forecast-review-app/plan.md).
+
+**Status: not deployable from the bundle and not verified in a workspace.** The code is tested locally (Postgres 17, DuckDB, fake repositories). `databricks.yml` defines **no** app, Lakebase project, registered catalog or sync job yet: they are added once gates G1 to G5 pass. None has been run, so it is also unknown whether Free Edition supports the app acting as the signed-in user; see [gates.md](specs/009-forecast-review-app/gates.md).
+
+**How it works**
+
+- `apps/forecast_review/` is a Streamlit app. It reads the lakehouse with the signed-in user's token, so the F7 row filters decide which stores a planner sees. A value per store, category and week (Monday to Sunday, fully covered by the latest forecast) is the sum of the daily forecast. The low and high values are the sums of the daily bounds, so the range is approximate and wider than a weekly interval. Known B2B units are shown beside it and never added.
+- Each adjustment and approval is a new row in one append-only Lakebase table, written by the app's service principal. Database constraints keep the order, reject updates and deletes, and lock a line once it is approved.
+- `src/06_sync_approvals.py` inserts approved lines that are not yet in `gold_forecast_approved`, which `src/05c_apply_access.sql` creates with its row filter. Planned as the job `retail_sync_approvals`: daily after `apply_access`, and on demand.
+
+**Who can do what.** Members of `retail-region-<region>` see, adjust and approve the stores of their regions; `retail-hq` members all of them. There is no separate planner permission, and no way to reopen an approved line. A user in no group sees no stores.
+
+**Two exceptions to the F7 rule.** The Lakebase records are filtered by the app, not by Unity Catalog, because they are reached over Postgres. The registered catalog shows those records unfiltered: it must stay with no grants.
+
+**Setup, once the gates pass.** Groups as in "Access control", with the deploying and job identity in `retail-hq`. Add the resources of [contracts/deployment-and-sync.md](specs/009-forecast-review-app/contracts/deployment-and-sync.md) to `databricks.yml`, then `databricks bundle deploy`, `databricks bundle run retail_daily` and `databricks bundle run forecast_review`. On Free Edition an app stops 24 hours after it starts: run the last command again.
+
+**How to verify.** Follow the "Workspace" checks of [quickstart.md](specs/009-forecast-review-app/quickstart.md) with non-admin users.
+
 ## Stock cover and low-cover alert
 
 The pipeline lands the inventory files in `bronze_inventory` and `silver_inventory` (rows without store, product or date, or with negative stock, are dropped). The job task `stock_cover` (`src/05_stock_cover.sql`) runs after `demand_forecast`, because the forecast table is written by the notebook, and creates two views:
@@ -297,6 +317,8 @@ The code and data in this repository:
 | src/dashboards/retail\_sales\_demand.lvdash.json | The deployed dashboard definition (bundle resource `retail_dashboard`) |
 | tests/test\_dashboard\_definition.py | CI check of the dashboard file and its consistency with the query file |
 | src/05\_stock\_cover.sql, src/05b\_low\_cover\_alert.sql | Notebook: views replenishment\_params and gold\_stock_cover; the low-cover alert query |
+| apps/forecast\_review/ | Forecast review and approval app (not yet a bundle resource) |
+| src/06\_sync\_approvals.py, src/approval\_sync\_lib.py | Notebook and SQL: copy approved lines to gold\_forecast\_approved |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |

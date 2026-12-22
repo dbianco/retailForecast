@@ -1,0 +1,16 @@
+# Start command and environment of the app. The two resources named in `valueFrom` are declared with the app in
+# databricks.yml, which does not define F9 resources yet (see specs/009-forecast-review-app/gates.md).
+# Not verified in a workspace (gate G2).
+command:
+  - streamlit
+  - run
+  - app.py
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql_warehouse
+  - name: ENDPOINT_NAME
+    valueFrom: postgres
+  - name: RETAIL_CATALOG
+    value: workspace
+  - name: RETAIL_SCHEMA
+    value: retail_demo

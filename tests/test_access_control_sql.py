@@ -38,7 +38,9 @@ CENTRO, AMBA = "retail-region-centro", "retail-region-amba"
 PIPELINE_TABLES = [
     "dim_store", "gold_daily_sales", "gold_crm_opportunities", "gold_store_b2b_monthly", "gold_b2b_contracts", "dim_crm_customer",
 ]
-NOTEBOOK_TABLES = ["gold_demand_forecast", "gold_demand_forecast_history", "forecast_accuracy", "gold_b2b_known_units"]
+NOTEBOOK_TABLES = [
+    "gold_demand_forecast", "gold_demand_forecast_history", "forecast_accuracy", "gold_b2b_known_units", "gold_forecast_approved",
+]
 FILTERED_TABLES = PIPELINE_TABLES + NOTEBOOK_TABLES
 
 
@@ -337,7 +339,8 @@ def test_functions_can_be_recreated():
 
 
 def test_apply_access_holds_only_repeatable_statements():
-    allowed = re.compile(r"^(GRANT |SELECT assert_true\(|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER )")
+    allowed = re.compile(r"^(GRANT |SELECT assert_true\(|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER "
+                         r"|CREATE TABLE IF NOT EXISTS workspace\.retail_demo\.gold_forecast_approved )")
     assert not [s for s in split_notebook_statements(APPLY_ACCESS_SQL) if not allowed.match(s)]
 
 
@@ -356,4 +359,4 @@ def test_each_filtered_object_declares_its_filter_where_the_contract_says():
         if applied_in in files:
             assert any(declares(path, name) for path in files[applied_in]), f"{name}: no filter in {applied_in}"
             checked += 1
-    assert checked == 11
+    assert checked == 12

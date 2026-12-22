@@ -19,6 +19,16 @@ databricks bundle validate            # needs `databricks auth login`
 `tests/test_dashboard_definition.py` runs in the `test` job: it checks the file and that its datasets match
 `src/03_dashboard_queries.sql`.
 
+The forecast review app's schema, lock and view tests (`tests/forecast_review/`) need a throwaway Postgres; without
+`REVIEW_TEST_DSN` they are skipped. They drop the schema `forecast_review`, so never point them at a database you care about.
+CI runs them against a `postgres:17` service container.
+
+```bash
+docker run -d --rm -p 55432:5432 -e POSTGRES_PASSWORD=test postgres:17
+export REVIEW_TEST_DSN=postgresql://postgres:test@localhost:55432/postgres
+pytest
+```
+
 Configuration for all three tools is in `pyproject.toml`. CI installs only what each job needs:
 `requirements-lint.txt` for `lint`, `requirements-test.txt` for `test`.
 
