@@ -42,11 +42,12 @@ This feature's external interface is the set of named checks it publishes on pul
 | Item | Contract |
 | --- | --- |
 | Always runs | Yes, no job-level `if`. A skipped required check would count as passing |
-| Step 1: trust gate | If `pull_request.head.repo.full_name != github.repository` or the actor is a bot, write `::error::` plus a step summary: *"Bundle validation needs repository secrets, which are not available to pull requests from forks or bots. A maintainer must push this branch to the repository and open the PR from there."* Exit 1 |
+| Step 1: trust gate | If `pull_request.head.repo.full_name != github.repository` or the actor or PR author is a bot, write `::error::` plus a step summary: *"Bundle validation needs repository secrets, which are not available to pull requests from forks or bots. A maintainer must push this branch to the repository and open the PR from there."* Exit 1 |
 | Step 2: credential guard | If `DATABRICKS_HOST` or `DATABRICKS_TOKEN` is empty: `::error::Bundle validation credentials are missing: set repository secrets DATABRICKS_HOST and DATABRICKS_TOKEN`. Exit 1 |
 | Step 3: validate | `databricks bundle validate --target dev` with the CLI pinned to a fixed version. A non-zero exit fails the check; a rejected token appears as the CLI's authentication error |
 | Secrets | `secrets.DATABRICKS_HOST`, `secrets.DATABRICKS_TOKEN`, passed as step `env` only. `actions/checkout` uses `persist-credentials: false`. No `set -x` |
-| Never does | `bundle deploy`, `bundle run`, or any write to the workspace |
+| Never does | `bundle deploy`, `bundle run`, or execution of jobs or pipelines |
+| Validation side effect | CLI 1.32.0 may call POST /api/2.0/workspace/mkdirs to ensure the dev bundle files directory exists. This requires permission to create that directory. A successful check does not prove a new directory was created. |
 | Timeout | 5 min |
 
 ## Branch protection on `main` (applied by a maintainer)

@@ -1,5 +1,6 @@
 """Data generator (FR-005, FR-006): row counts per file, bad rows, reproducibility (data-model.md §2)."""
 import calendar
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ STORES, PRODUCTS = 12, 40
 
 def _snapshot(directory):
     return {
-        str(p.relative_to(directory)): (p.stat().st_size, p.stat().st_mtime_ns)
+        str(p.relative_to(directory)): (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest())
         for p in directory.rglob("*")
         if p.is_file()
     }

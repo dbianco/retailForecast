@@ -240,6 +240,10 @@ Task: "Update tests/test_generator.py with no-overlap and data/ checks (T015)"
 
 ## Branch verification
 
+[Run 51325364561](https://github.com/dbianco/retailForecast/actions/runs/51325364561) passed lint, test and bundle validation on ccb4eb5. The direct push trigger is intentional for this exercise.
+
+T036 follow-up: extracted src/01_generate_data.py from 514e06c and ccb4eb5 with git show. Ran each in a separate temporary output folder using the same Python 3.11.18 environment. All 26 CSV paths and SHA-256 digests matched, including 23 monthly sales files. See the preliminary reviews in reviews/ for the original findings.
+
 [GitHub Actions run 51323679743](https://github.com/dbianco/retailForecast/actions/runs/51323679743) tested commit ffcbcc2 on nsandrin-clean.
 
 - T029 (partial). GitHub supplied both secrets. Attempt 1 received HTTP 403 on workspace/mkdirs with workspace:read. After updating the token, attempt 2 passed bundle validation on Free Edition. Lint and tests also passed. No deployment ran.
