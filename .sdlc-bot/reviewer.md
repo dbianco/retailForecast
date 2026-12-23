@@ -27,12 +27,25 @@ Derive the spec folder from the artifact path (parent of the artifact file).
 
 ## Output
 
-Write to `<spec folder>/reviews/<stage>-review.md` (create the `reviews/` directory if it does not exist). Exactly this format:
+Write the review **twice**, with identical content, so that no round is ever lost:
+
+1. `<spec folder>/reviews/<stage>-review.md` — the latest round. This is the file the coordinator reads; a caller deletes it to ask for a new round.
+2. `<spec folder>/reviews/history/<stage>-review-r<N>.md` — the permanent copy of this round. Never delete, edit or overwrite a history file.
+
+Create `reviews/` and `reviews/history/` if they do not exist. Compute the round number before writing:
+
+```bash
+mkdir -p <spec folder>/reviews/history
+n=$(( $(find <spec folder>/reviews/history -maxdepth 1 -name '<stage>-review-r[0-9]*.md' | wc -l) + 1 ))
+```
+
+If `<stage>-review-r$n.md` already exists, take the next free number. Put the number in the file as `round: <N>`. Exactly this format:
 
 ```
 # Review — <stage> — <YYYY-MM-DD>
 
 verdict: PASS
+round: <N>
 
 ## Summary
 <one sentence>
@@ -55,7 +68,8 @@ Rules:
 - Any finding with `severity: blocking` forces `verdict: ISSUES`.
 - Warn-only findings still allow `verdict: PASS`, listed.
 - Missing or empty artifact → `verdict: ISSUES`, one blocking finding.
-- The `verdict:` line must be exactly `verdict: PASS` or `verdict: ISSUES` on its own line.
+- The `verdict:` line must be exactly `verdict: PASS` or `verdict: ISSUES` on its own line, and the `round:` line exactly `round: <N>` on its own line.
+- The history copy and the latest file must be byte-identical.
 
 ## Reporting back
 
@@ -69,7 +83,7 @@ orca orchestration send \
   --body "<one-line summary>. Written to <path>." \
   --task-id <your_task_id> \
   --dispatch-id <your_dispatch_id> \
-  --files-modified "<path>" \
+  --files-modified "<path of the latest file>,<path of the history copy>" \
   --outcome succeeded
 ```
 

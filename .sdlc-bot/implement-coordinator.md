@@ -129,7 +129,7 @@ orca orchestration send \
 
 Before fixing: if a blocking finding seems surprising or technically questionable, verify it in the code first — false positives happen (iter 1 of F2: a reviewer missed a module-level 'from __future__ import annotations' and flagged valid 'X | None' annotations as unparseable on Python 3.9). Tell the caller if you think it is one.
 
-To resume once fixed:
+To resume once fixed (the earlier rounds stay in specs/<nnn>-<slug>/reviews/history/, only the latest files are deleted):
   rm specs/<nnn>-<slug>/reviews/implement-review-claude.md specs/<nnn>-<slug>/reviews/implement-review-codex.md
   orca orchestration worker-start --agent claude --worktree path:\$PWD --spec \"@.sdlc-bot/implement-coordinator.md feature=F<n>\"" \
   --task-id <your_task_id> \
@@ -165,13 +165,13 @@ orca orchestration send \
 
 Caller fixes the problem flagged by the review file(s), then re-launches with the same command. On resume:
 
-- To re-run both reviewers on the current code: delete both `reviews/implement-review-*.md` files.
+- To re-run both reviewers on the current code: delete both `reviews/implement-review-*.md` files. Each earlier round is kept as `reviews/history/implement-review-<reviewer>-r<N>.md`, so the deletion loses nothing; never delete `reviews/history/`.
 - To re-run implement from scratch: delete both reviewer files **and** revert `tasks.md` so some tasks are `[ ]` again, **and** revert the code (e.g. `git reset --hard`). This path is risky; prefer manual fixes.
 
 ## Rules recap
 
 - Preconditions (docs + 3 PASS reviews) checked on every wake-up.
 - One generation dispatch per wake-up; two reviewer dispatches in the same wake-up on the "dispatch-both" step.
-- State lives in the filesystem: ticked tasks and the two reviewer files.
+- State lives in the filesystem: ticked tasks and the two reviewer files (`reviews/implement-review-*.md` directly under `reviews/`; the `history/` subfolder is not state and is never read for a verdict).
 - Pipeline stops only on: both PASS, any ISSUES, partial implement, or precondition failure.
 - End your turn after dispatching. Let Orca wake you.

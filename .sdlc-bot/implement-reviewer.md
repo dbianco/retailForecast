@@ -31,12 +31,25 @@ You review the code changes produced by `/speckit-implement` for one feature. Yo
 
 ## Output
 
-Write to `<spec_dir>/reviews/implement-review-<reviewer>.md`. Create the `reviews/` directory if it does not exist (it almost certainly does — the doc pipeline's reviews live there too). Exactly this format:
+Write the review **twice**, with identical content, so that no round is ever lost:
+
+1. `<spec_dir>/reviews/implement-review-<reviewer>.md` — the latest round. This is the file the coordinator reads; a caller deletes it to ask for a new round.
+2. `<spec_dir>/reviews/history/implement-review-<reviewer>-r<N>.md` — the permanent copy of this round. Never delete, edit or overwrite a history file.
+
+Create `reviews/` and `reviews/history/` if they do not exist. Each reviewer counts its own rounds, so Claude's and Codex's numbers can differ (a reviewer that did not run in a round has no file for it):
+
+```bash
+mkdir -p <spec_dir>/reviews/history
+n=$(( $(find <spec_dir>/reviews/history -maxdepth 1 -name 'implement-review-<reviewer>-r[0-9]*.md' | wc -l) + 1 ))
+```
+
+If `implement-review-<reviewer>-r$n.md` already exists, take the next free number. Put the number in the file as `round: <N>`. Exactly this format:
 
 ```
 # Implement review — <reviewer> — <YYYY-MM-DD>
 
 verdict: PASS
+round: <N>
 
 ## Summary
 <one sentence naming the branch reviewed, the number of files changed, and the top line of your opinion>
@@ -59,7 +72,8 @@ Rules:
 - Any finding with `severity: blocking` forces `verdict: ISSUES`.
 - Warn-only findings still allow `verdict: PASS`; list them.
 - If the branch has no diff against the base, or you cannot read the diff at all → `verdict: ISSUES`, one blocking finding ("no code change to review" or "could not read diff").
-- The `verdict:` line must be exactly `verdict: PASS` or `verdict: ISSUES` on its own line.
+- The `verdict:` line must be exactly `verdict: PASS` or `verdict: ISSUES` on its own line, and the `round:` line exactly `round: <N>` on its own line.
+- The history copy and the latest file must be byte-identical.
 - Limit the review to things you can point to in the code. Do not speculate on runtime failures you did not inspect.
 
 ## Reporting back
@@ -74,7 +88,7 @@ orca orchestration send \
   --body "<one-line summary>. Written to <path>." \
   --task-id <your_task_id> \
   --dispatch-id <your_dispatch_id> \
-  --files-modified "<path>" \
+  --files-modified "<path of the latest file>,<path of the history copy>" \
   --outcome succeeded
 ```
 
