@@ -131,7 +131,7 @@ Regional managers see only their own region's stores and B2B accounts, through U
 
 **How it is applied.** `src/05_access_control.sql` creates the functions before the pipeline. The pipeline tables declare their filter and the email mask in their definitions, `src/05_stock_cover.sql` filters its view, and `src/05c_apply_access.sql`, at the end of the job, filters the tables written by the forecast notebook, checks that the refresh was complete and grants `SELECT`. `databricks bundle run retail_daily` does all of it.
 
-**Requirements.** The seven groups must exist before `databricks bundle deploy` (the dashboard permissions name them) and before the job runs (the grants name them). The identity that deploys, owns the pipeline and runs the job must be in `retail-hq`: a refresh reads filtered tables with the owner's groups. The job stops at its first access task if the job identity is not, and at the last one if the tables came out partial.
+**Requirements.** In `enforced` mode (the default) the seven groups must exist before `databricks bundle deploy` (the dashboard permissions name them) and before the job runs (the grants name them). The identity that deploys, owns the pipeline and runs the job must be in `retail-hq`: a refresh reads filtered tables with the owner's groups. The job stops at its first access task if the job identity is not, and at the last one if the tables came out partial. A workspace that cannot have account groups uses "Open access mode" below, which restricts nothing.
 
 **How to verify.** Record HQ row counts and totals before deploying, then follow the acceptance table in [quickstart.md](specs/008-region-row-filters/quickstart.md) signed in as three non-admin users: one region only, `retail-hq` only and no group. Results obtained as a workspace admin or table owner do not count. Run the job twice and check that the filters survive the second run.
 
@@ -142,6 +142,58 @@ Regional managers see only their own region's stores and B2B accounts, through U
 - Whether overwriting a table from the forecast notebook keeps its filter and grants (G5). If not, a regional user could read every region between the write and `apply_access`: revoke `SELECT` before each write.
 - Whether `sales_metrics` and `gold_stock_cover` give a regional user filtered results (G6). If not, the design must change.
 - Whether an already deployed pipeline accepts the new clauses on its existing materialized views (G7). If not, run one full refresh.
+
+### Open access mode
+
+For workspaces that cannot have account groups, such as Databricks Free Edition. The bundle variable `access_mode` is `enforced` by default (everything described above) or `open`.
+
+> **Warning.** `open` mode has **no regional access control**. It is for demos and tutorials only: every table is readable by every workspace user. Precisely, that is every object the job grants, customer emails unmasked; the raw volume and the bronze and silver tables still get no grant.
+
+Deploy and run it, with a named CLI profile (never `DEFAULT`):
+
+```bash
+databricks bundle deploy --profile <name> -t open
+databricks bundle run retail_daily --profile <name> -t open
+```
+
+The target `open` sets two values at once, `access_mode=open` and `dashboard_readers` (the dashboard names the seven groups by default and the deploy fails where they do not exist). It cannot be done with `--var` or `BUNDLE_VAR_*`: this CLI refuses to set a complex variable that way. The target shares its state with `dev` (same root path), so it updates the same pipeline, job and dashboard instead of creating copies; deploy with `-t dev` and the mode goes back to `enforced`. Any other value of `access_mode` stops the job at `access_mode_check`. The mode is never inferred from the workspace.
+
+In `open` mode the job runs `05_access_control_open.sql` (same function names and signatures, everything visible, no `retail-hq` check) and `05c_apply_access_open.sql` (grants object by object to `account users` only; the completeness checks that depend on groups are dropped). The pipeline SQL, the row filters and the tables are the same in both modes.
+
+Elsewhere:
+
+- The F9 review app has no group rule of its own, so it shows every store, and every user can adjust and approve any of them. To copy approved lines, set the widget `access_mode` of `06_sync_approvals.py` to `open`.
+- The F10 write-back needs `--access-mode open`, and so does the F9 sync widget `access_mode`. Use them **only** on a workspace deployed with `-t open`: the program trusts the flag, so on an `enforced` deployment a region identity would see part of `gold_customer_health` and the write-back would remove the health tags of the companies it cannot see, and the sync would insert hidden rows again.
+- Not covered by this mode: the on-demand stream views of `01c` and `01d`, which grant to the `retail-*` groups; sharing the Genie space with the seven groups; and the F14 `serving/` bundle, which still needs its group and principals (without it `refresh_serving` does nothing).
+
+**Switching modes.** Neither direction recreates or reloads a table by itself.
+
+- `open` to `enforced`, on a workspace that has the seven groups: redeploy without the two variables, then run `retail_daily` (or only `05_access_control.sql` and `05c_apply_access.sql`) with an identity in `retail-hq`. The functions get their enforcing bodies back and the group grants are added. The `account users` grants made in `open` mode **stay**: the filtered tables then show users in no group no rows, but the chain-wide objects remain readable by every user until revoked by hand:
+
+```sql
+REVOKE SELECT ON MATERIALIZED VIEW workspace.retail_demo.dim_product FROM `account users`;
+REVOKE SELECT ON MATERIALIZED VIEW workspace.retail_demo.dim_promotion FROM `account users`;
+REVOKE SELECT ON MATERIALIZED VIEW workspace.retail_demo.gold_promo_lift FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.gold_b2b_quality FROM `account users`;
+REVOKE SELECT ON VIEW workspace.retail_demo.replenishment_params FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.pos_forecast_features FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.feature_build_log FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.feature_publish_log FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.feature_deploy_log FROM `account users`;
+REVOKE SELECT ON VIEW workspace.retail_demo.v_feature_freshness FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.dim_product_catalog FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.dim_product_embedding FROM `account users`;
+```
+
+- `enforced` to `open`: the group grants stay and `account users` grants are added, which **widens access** to everyone in the workspace.
+
+**Gate result: NOT RUN.** Nothing in `open` mode has been run in a workspace ([gates O1 to O6](specs/016-open-access-mode/gates.md)), including whether Free Edition accepts the row filter and mask clauses on the pipeline tables at all.
+
+| Check | Result |
+| --- | --- |
+| `gold_customer_health` exists and has rows | NOT RUN |
+| `gold_demand_forecast` has 13 440 rows | NOT RUN |
+| A query by a user who does not own the tables returns rows | NOT RUN |
 
 ## Forecast review and approval
 
@@ -159,7 +211,7 @@ Planners adjust the weekly forecast per store and category with a reason, and ap
 
 **Two exceptions to the F7 rule.** The Lakebase records are filtered by the app, not by Unity Catalog, because they are reached over Postgres. The registered catalog shows those records unfiltered: it must stay with no grants.
 
-**Setup, once the gates pass.** Groups as in "Access control", with the deploying and job identity in `retail-hq`. Add the resources of [contracts/deployment-and-sync.md](specs/009-forecast-review-app/contracts/deployment-and-sync.md) to `databricks.yml`, then `databricks bundle deploy`, `databricks bundle run retail_daily` and `databricks bundle run forecast_review`. On Free Edition an app stops 24 hours after it starts: run the last command again.
+**Setup, once the gates pass.** In `enforced` mode, groups as in "Access control", with the deploying and job identity in `retail-hq`; in `open` mode no groups, and the widget `access_mode=open` on `06_sync_approvals.py` (see "Open access mode"). Add the resources of [contracts/deployment-and-sync.md](specs/009-forecast-review-app/contracts/deployment-and-sync.md) to `databricks.yml`, then `databricks bundle deploy`, `databricks bundle run retail_daily` and `databricks bundle run forecast_review`. On Free Edition an app stops 24 hours after it starts: run the last command again.
 
 **How to verify.** Follow the "Workspace" checks of [quickstart.md](specs/009-forecast-review-app/quickstart.md) with non-admin users.
 
@@ -201,7 +253,7 @@ docker compose start odoo
 
 The copy keeps the users and API keys of the source. These commands have not been run as part of this feature.
 
-**Run it.** It needs `databricks auth login` with an identity in `retail-hq` (anything less is refused, because it would see only part of the table and remove the other companies' tags), a SQL warehouse id and `odoo/requirements.txt`.
+**Run it.** It needs `databricks auth login` with an identity in `retail-hq` (anything less is refused, because it would see only part of the table and remove the other companies' tags), a SQL warehouse id and `odoo/requirements.txt`. On a workspace deployed with `access_mode=open` no group is needed: add `--access-mode open` to the commands below.
 
 ```bash
 python odoo/odoo_writeback.py --warehouse-id <id> --db retail_crm_test --dry-run   # lists the changes, writes nothing
@@ -401,7 +453,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 1. Sign up for [Databricks Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and open the workspace.
 2. Add this repository as a Git folder, or import its files. Keep `forecast_lib.py` next to the forecast notebook.
-3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`. Then create the groups of "Access control" and run `src/05_access_control.sql` as a member of `retail-hq`: the pipeline needs its functions. Skip both if you plan to use the bundle in step 13 — the `setup_schema` and `access_functions` tasks run these notebooks idempotently (the groups are still needed).
+3. Run `src/00_setup.sql`: creates schema `retail_demo` and volume `raw`. Then create the groups of "Access control" and run `src/05_access_control.sql` as a member of `retail-hq`: the pipeline needs its functions. Without account groups ("Open access mode"), run `src/05_access_control_open.sql` instead. Skip both if you plan to use the bundle in step 13 — its `setup_schema` and access function tasks run these notebooks idempotently (the groups are still needed in `enforced` mode).
 4. Run `src/01_generate_data.py`: writes about 13 MB of sales CSV files into the volume. Skip if you plan to use the bundle in step 13 — the `seed_data` task runs this notebook idempotently.
 
 **Odoo CRM** (to skip it, upload the pre-extracted `data/odoo/` folders to `/Volumes/workspace/retail_demo/raw/odoo/`, or let the bundle do it — the `seed_odoo` task in step 13 copies them from the bundle workspace files on every run)
@@ -414,10 +466,10 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 **Pipeline, model, dashboard and Genie**
 
 9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source. Under Advanced, Configuration, add the keys `catalog` = `workspace` and `schema` = `retail_demo`: the SQL reads the volume paths from them (`/Volumes/${catalog}/${schema}/raw/`; the bundle sets them for you). Run it.
-10. Run `src/02_metric_view.sql`, `src/04_demand_forecast.py`, `src/05_stock_cover.sql` and, last, `src/05c_apply_access.sql` (row filters and grants).
-11. Deploy the dashboard with `databricks bundle deploy` (it is part of the bundle, see "Dashboard and Genie"). It needs the tables of steps 9 and 10 to show data.
+10. Run `src/02_metric_view.sql`, `src/04_demand_forecast.py`, `src/05_stock_cover.sql` and, last, `src/05c_apply_access.sql` (row filters and grants; `src/05c_apply_access_open.sql` in open access mode).
+11. Deploy the dashboard with `databricks bundle deploy` (it is part of the bundle, see "Dashboard and Genie"; on a workspace without the retail groups use `databricks bundle deploy -t open`, see "Open access mode"). It needs the tables of steps 9 and 10 to show data.
 12. Create the Genie space following `genie/genie_space_setup.md`.
-13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `access_functions` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → (`demand_forecast` → `stock_cover`, and `metric_view`) → `apply_access`. On a fresh workspace with the groups in place this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end. The end-to-end runs reported below were made before the access tasks were added.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `access_mode_check` → `access_functions` (or `access_functions_open`) → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → (`demand_forecast` → `stock_cover`, and `metric_view`) → `apply_access` (or `apply_access_open`) → `build_feature_table` → `refresh_serving`. On a fresh workspace with the groups in place, or with `access_mode=open`, this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end. The end-to-end runs reported below were made before the access tasks were added.
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
@@ -463,7 +515,9 @@ After F6 (inventory + stock cover) and F8 (dashboard as code) merged, the bundle
 
 ### F7, F9, F10 — not deployed on Free Edition
 
-After F7, F9 and F10 merged, a bundle redeploy to the same Free Edition workspace was attempted and stopped at G1. The function `is_account_group_member` only recognises account-level groups, and Free Edition exposes no API (CLI, REST or UI) to create them; `databricks groups create` makes `WorkspaceGroup` entries, which the function does not see (confirmed on 2026-12-22: `is_account_group_member('users')` returns `false` for an admin that belongs to `users`). On a redeploy, `access_functions` would fail its first assert and stop `retail_daily` before any downstream task ran. The pre-F7 bundle (six tasks: `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`) stays live in this workspace; F7, F9 and F10 are merged in `main` but platform-unverified until the deploy moves to a Standard, Premium or Enterprise workspace. Evidence and next steps live in `specs/008-region-row-filters/gates.md` ("G1 attempted on Free Edition"), with cross-references from F9's and F10's `gates.md`.
+After F7, F9 and F10 merged, a bundle redeploy to the same Free Edition workspace was attempted and stopped at G1. The function `is_account_group_member` only recognises account-level groups, and Free Edition exposes no API (CLI, REST or UI) to create them; `databricks groups create` makes `WorkspaceGroup` entries, which the function does not see (confirmed on 2026-12-22: `is_account_group_member('users')` returns `false` for an admin that belongs to `users`). On a redeploy in `enforced` mode, `access_functions` would fail its first assert and stop `retail_daily` before any downstream task ran. The pre-F7 bundle (six tasks: `setup_schema` → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → `demand_forecast` → `stock_cover`) stays live in this workspace; F7, F9 and F10 are merged in `main` but platform-unverified until the deploy moves to a Standard, Premium or Enterprise workspace. Evidence and next steps live in `specs/008-region-row-filters/gates.md` ("G1 attempted on Free Edition"), with cross-references from F9's and F10's `gates.md`.
+
+F7b added `access_mode=open` (see "Open access mode"), in which a redeploy no longer stops at `access_functions`. It restricts nothing and has not been run, so the statement above stands: F7, F9 and F10 are platform-unverified.
 
 ## Running the stack locally
 
@@ -640,6 +694,7 @@ The code and data in this repository:
 | src/06\_sync\_approvals.py, src/approval\_sync\_lib.py | Notebook and SQL: copy approved lines to gold\_forecast\_approved |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
+| src/05\_access\_mode\_check.sql, src/05\_access\_control\_open.sql, src/05c\_apply\_access\_open.sql | Notebooks: open access mode (no regional access control, not run yet) |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
 | src/08\_build\_feature\_table.py, src/08b\_publish\_online\_features.py, src/08c\_trigger\_serving\_refresh.py, src/serving\_lib.py | Serving feature table, online publish and endpoint deploy, daily trigger, and their logic (not run yet) |
 | serving/, scripts/f14\_setup.py, scripts/f14\_smoke\_test.py | Serving bundle, one-time admin setup and workspace smoke test (not run yet) |

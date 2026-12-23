@@ -298,6 +298,28 @@ def test_a_statement_that_never_finishes_is_cancelled(run, monkeypatch):
     assert statements.cancelled == ["st-1"]
 
 
+@pytest.mark.parametrize("options", [(), ("--access-mode", "enforced")])
+def test_the_enforced_mode_refuses_an_identity_outside_hq(run, options):
+    odoo, statements = FakePartners([{"id": 1}]), FakeStatements({1: "high"}, member="false")
+    code, *_ = run(odoo, statements, *options)
+    assert code == 1 and not odoo.writes
+    assert "is_account_group_member('retail-hq')" in statements.statements[0]
+
+
+@pytest.mark.parametrize("dry_run", [(), ("--dry-run",)])
+def test_the_open_mode_reads_without_the_membership_query(run, dry_run):
+    odoo, statements = FakePartners([{"id": 1}]), FakeStatements({1: "high"}, member="false")
+    code, *_ = run(odoo, statements, "--access-mode", "open", *dry_run)
+    assert code == 0 and bool(odoo.writes) is not bool(dry_run)
+    assert len(statements.statements) == 1 and "gold_customer_health" in statements.statements[0]
+
+
+def test_an_unknown_access_mode_is_refused(make_client):
+    with pytest.raises(SystemExit) as stopped:
+        odoo_writeback.main(["--warehouse-id", "w", "--access-mode", "Open"], client=None)
+    assert stopped.value.code == 2
+
+
 def test_the_score_table_is_read_from_the_given_catalog_and_schema(run):
     odoo, statements = FakePartners([company(1)]), FakeStatements({1: "high"})
     run(odoo, statements, "--catalog", "main", "--schema", "demo_2")

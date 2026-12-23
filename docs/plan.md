@@ -21,6 +21,12 @@ The intent is a learning lab: a new team member clones `main` on their first day
 | F9 | Forecast review and approval app (Databricks App + Lakebase) | Apps | L | F4 |
 | F10 | Customer health score written back to Odoo | Reverse ETL | L | F2 |
 
+### Platform fallback (added after the F7 gate failed on Free Edition)
+
+| # | Feature | Area | Size | Depends on |
+| --- | --- | --- | --- | --- |
+| F7b | Open access mode: deploy F7–F10 on a workspace with no account groups | Platform | S | F7 |
+
 ### Track B — Client-stack integration (planned)
 
 | # | Feature | Area | Size | Depends on |
@@ -299,6 +305,25 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 **Security notes.** Writes go to a production-like system: add a `--dry-run` flag, and test against a separate Odoo database first.
 
 ---
+
+## F7b. Open access mode (workspaces without account groups)
+
+**Status.** Implemented on `feature/F7b-open-access-mode`, code-complete and **unverified**: bundle variable `access_mode`, two open access notebooks behind condition tasks, switches for the F9 sync and the F10 write-back. Gates O1 to O6 are NOT RUN ([specs/016-open-access-mode](../specs/016-open-access-mode/gates.md)).
+
+**Why.** `is_account_group_member` only sees account-level groups and Free Edition cannot create them, so gate G1 fails there (`specs/008-region-row-filters/gates.md`, 2026-12-22). Deploying the bundle as it is would stop `retail_daily` at the `access_functions` assertion, and even without the assertion every row filter would answer false and the tables would come out empty. As a result F7, F9 and F10 (and anything after `apply_access`, such as F14's feature table) are merged but cannot be deployed on the only workspace we have.
+
+**Behaviour.**
+- A bundle variable `access_mode` with the values `enforced` (the default, today's behaviour, unchanged) and `open`.
+- In `open` mode `access_functions` creates the same three functions with the same names and signatures (`retail_can_see_region`, `retail_can_see_any_region`, `retail_mask_email`) but permissive bodies: both visibility functions return true and the mask returns the value unchanged. It skips the `retail-hq` membership assertion. The pipeline SQL, the `WITH ROW FILTER` and `MASK` clauses and every table definition stay exactly as they are, so nothing in the pipeline forks.
+- In `open` mode `apply_access` (`05c`) grants `SELECT` object by object to `account users` only, skips the grants to the seven `retail-*` groups, and keeps the data completeness checks that do not depend on groups.
+- `README` and `CLAUDE.md` say in plain words that `open` mode has **no regional access control** and is for demos and tutorials only; every table is readable by every workspace user.
+- A deploy in `open` mode can later be switched to `enforced` on a workspace that has the groups, with no data change.
+
+**Out of scope.** Creating or emulating groups; any change to `enforced` mode; making F9's app enforce regions without groups (it reads with the user's token, so with permissive functions it simply shows every store).
+
+**Open questions for the plan.** How F14's `check_deploy_identity` (the deploying identity must be in `retail-hq`) and F9's `retail-hq` rule behave in `open` mode; whether `WITH ROW FILTER` on pipeline materialized views is accepted on Free Edition at all (gate G7 of F7, never run).
+
+**Gate.** Deploy in `open` mode on the Free Edition workspace, run `retail_daily` to the end, and record in the README: `gold_customer_health` exists and has rows, `gold_demand_forecast` still has its 13 440 rows, and one query as a non-owner returns rows. Anything the workspace refuses (G7) is recorded as a failure with its evidence, not worked around.
 
 ## F11. Canonical event SPI + Spring Boot POS adapter publishing to Kafka
 

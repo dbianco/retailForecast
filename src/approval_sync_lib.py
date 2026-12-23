@@ -35,12 +35,18 @@ def source_view_exists(query, review_catalog: str) -> bool:
     return SOURCE_VIEW in [row[1] for row in query(f"SHOW TABLES IN {review_catalog}.{SOURCE_SCHEMA}")]
 
 
-def sync(query, catalog: str, schema: str, review_catalog: str, log=print) -> int:
-    """Insert the approved lines that are not yet published. Returns the number of inserted rows."""
+def sync(query, catalog: str, schema: str, review_catalog: str, log=print, access_mode: str = "enforced") -> int:
+    """Insert the approved lines that are not yet published. Returns the number of inserted rows.
+
+    ``access_mode`` is the bundle's (F7b): ``open`` skips the ``retail-hq`` guard, because there the row filter hides nothing.
+    """
+    if access_mode not in ("enforced", "open"):
+        raise ValueError(f"access_mode must be 'enforced' or 'open', not {access_mode!r}")
     for name in (catalog, schema, review_catalog):
         if not IDENTIFIER.match(name):
             raise ValueError(f"not a valid catalog or schema name: {name!r}")
-    query(GUARD_SQL)
+    if access_mode == "enforced":
+        query(GUARD_SQL)
     source = f"{review_catalog}.{SOURCE_SCHEMA}.{SOURCE_VIEW}"
     target = f"{catalog}.{schema}.{TARGET_TABLE}"
     if not source_view_exists(query, review_catalog):

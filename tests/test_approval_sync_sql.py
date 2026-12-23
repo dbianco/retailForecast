@@ -110,3 +110,40 @@ def test_an_identity_outside_hq_cannot_sync():
 def test_names_are_validated():
     with pytest.raises(ValueError):
         run(database(), review_catalog="retail_review; DROP TABLE x")
+
+
+# ---- F7b: the access mode decides the retail-hq guard ----
+
+def statements_of(db, **changed):
+    seen, query = [], runner(db)
+
+    def record(sql):
+        seen.append(sql)
+        return query(sql)
+
+    lib.sync(record, "workspace", "retail_demo", "retail_review", log=lambda message: None, **changed)
+    return seen
+
+
+@pytest.mark.parametrize("options", [{}, {"access_mode": "enforced"}])
+def test_the_enforced_mode_runs_the_guard_first(options):
+    assert lib.GUARD_SQL == ("SELECT assert_true(is_account_group_member('retail-hq'), "
+                             "'The sync must run as a member of retail-hq')")
+    assert statements_of(database(), **options)[0] == lib.GUARD_SQL
+
+
+def test_the_open_mode_copies_without_the_guard():
+    db = database()
+    approve(db)
+    set_groups(db, [])
+    assert lib.GUARD_SQL not in statements_of(db, access_mode="open")
+    assert len(published(db)) == 1
+
+
+@pytest.mark.parametrize("value", ["", "Open", " open", "none", None])
+def test_any_other_access_mode_is_refused_before_any_statement(value):
+    def query(sql):
+        raise AssertionError(f"no statement expected, got {sql}")
+
+    with pytest.raises(ValueError, match="access_mode must be 'enforced' or 'open'"):
+        lib.sync(query, "workspace", "retail_demo", "retail_review", access_mode=value)
