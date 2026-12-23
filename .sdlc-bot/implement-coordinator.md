@@ -101,7 +101,12 @@ orca orchestration task-update --from $ORCA_TERMINAL_HANDLE --note "<short statu
 
 Final success (both reviewers PASS):
 
-Count warns in each review file before composing the body:
+First close the spec's lifecycle. This is the only file the coordinator edits, and only this one line, and only here (never on a pause or a failure). In `specs/<nnn>-<slug>/spec.md`, replace the header line `**Status**: Draft` (any text after `Draft` included, e.g. a note about confirmed decisions) with one of:
+
+- `**Status**: Completed (<YYYY-MM-DD>)` when `specs/<nnn>-<slug>/gates.md` does not exist, or has no line containing `NOT RUN`.
+- `**Status**: Completed (<YYYY-MM-DD>), workspace gates pending` when `gates.md` has at least one `NOT RUN` line. The code and tests are done and reviewed; the checks that need a real workspace are not, and the status must not hide that.
+
+If the line is already `Completed...`, leave it. If the spec has no `**Status**:` line, skip this step and say so in the final mail. Do not touch any other document: ADRs and notes keep their own status. Count warns in each review file before composing the body:
 ```bash
 claude_warns=$(grep -c "^  severity: warn" specs/<nnn>-<slug>/reviews/implement-review-claude.md)
 codex_warns=$(grep -c "^  severity: warn" specs/<nnn>-<slug>/reviews/implement-review-codex.md)
@@ -112,7 +117,7 @@ orca orchestration send \
   --from $ORCA_TERMINAL_HANDLE \
   --type worker_done \
   --subject "Implement F<n> complete: both reviewers PASS" \
-  --body "<nnn>-<slug> implemented; Claude PASS (${claude_warns} warns), Codex PASS (${codex_warns} warns). Uncommitted on the current branch. See specs/<nnn>-<slug>/reviews/implement-review-{claude,codex}.md for the warn detail." \
+  --body "<nnn>-<slug> implemented; Claude PASS (${claude_warns} warns), Codex PASS (${codex_warns} warns). Spec status set to Completed. Uncommitted on the current branch. See specs/<nnn>-<slug>/reviews/implement-review-{claude,codex}.md for the warn detail." \
   --task-id <your_task_id> \
   --dispatch-id <your_dispatch_id> \
   --outcome succeeded
@@ -174,4 +179,5 @@ Caller fixes the problem flagged by the review file(s), then re-launches with th
 - One generation dispatch per wake-up; two reviewer dispatches in the same wake-up on the "dispatch-both" step.
 - State lives in the filesystem: ticked tasks and the two reviewer files (`reviews/implement-review-*.md` directly under `reviews/`; the `history/` subfolder is not state and is never read for a verdict).
 - Pipeline stops only on: both PASS, any ISSUES, partial implement, or precondition failure.
+- On both PASS, and only then, the `**Status**:` line of `spec.md` moves from `Draft` to `Completed` (see "Final success").
 - End your turn after dispatching. Let Orca wake you.

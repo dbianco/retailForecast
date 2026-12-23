@@ -110,6 +110,15 @@ If the Codex agent is not enabled on this Orca worker server, that
 dispatch fails and the coordinator reports "Codex unavailable, Claude-
 only review". The pipeline still produces a Claude review.
 
+## Spec status
+
+Each `spec.md` starts as `**Status**: Draft`. When the implement pipeline ends with both reviewers PASS, the implement coordinator rewrites that one line:
+
+- `**Status**: Completed (<date>)`, or
+- `**Status**: Completed (<date>), workspace gates pending` when the spec's `gates.md` still has `NOT RUN` lines (code and tests done and reviewed, the checks that need a real workspace not run).
+
+A pause, a failure or a partial implement leaves `Draft`. When a gate is later run for real, update the line by hand (drop `, workspace gates pending` once no `NOT RUN` is left). Other documents keep their own status (ADRs use `accepted`, for example).
+
 ## Review history
 
 Reviews are never lost. Every review is written twice with the same content:
