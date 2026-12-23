@@ -210,3 +210,29 @@ FROM gold_stock_cover c
 JOIN dim_store st ON c.store_id = st.store_id
 JOIN dim_product p ON c.product_id = p.product_id
 ORDER BY c.cover_days ASC NULLS LAST, st.store_name ASC, p.product_name ASC;
+
+-- ---------------------------------------------------------------------------
+-- Dataset 12: crm_opportunity_sentiment
+-- Widget: table, one row per opportunity the viewer may see, newest opened first. Empty labels read 'no label' (F16)
+-- ---------------------------------------------------------------------------
+SELECT
+  opportunity_name,
+  customer_name,
+  region,
+  stage,
+  status,
+  sentiment
+FROM gold_opportunity_sentiment
+ORDER BY opened_date DESC, opportunity_id ASC;
+
+-- ---------------------------------------------------------------------------
+-- Dataset 13: crm_at_risk_digest
+-- Widget: table, one row per region: this week's digest, 'Nothing at risk.' or 'No digest for this week yet.' (F16)
+-- ---------------------------------------------------------------------------
+SELECT
+  region,
+  week_start,
+  message,
+  customers
+FROM gold_weekly_at_risk_digest
+ORDER BY region;

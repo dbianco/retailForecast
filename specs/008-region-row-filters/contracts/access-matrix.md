@@ -6,6 +6,7 @@ Grants are made object by object:
 - **Chain-wide objects** (the rows marked chain-wide, FR-013): `SELECT` to the seven groups only.
 - **Filtered, seven groups only** (F14): the object has a row filter and `SELECT` goes to the seven groups, never to
   `account users`.
+- **Region filter, not granted** (F16): the object has a row filter and no `SELECT` for anyone; readers go through views.
 - `USE CATALOG` and `USE SCHEMA`: to `account users`.
 
 Nothing else is granted.
@@ -31,8 +32,17 @@ Nothing else is granted.
 | `feature_build_log`, `feature_publish_log`, `feature_deploy_log` | `05c`, filled by F14 | chain-wide (FR-013) | none |
 | `v_feature_freshness` | view in `05c` (F14) | chain-wide (FR-013) | none |
 | `dim_product_catalog`, `dim_product_embedding` | `05c` creates, filled by `07_catalog_vector_index.py` (F15) | chain-wide (FR-013) | none |
+| `gold_opportunity_sentiment_cache`, `gold_weekly_at_risk_digest_cache` | `09_crm_ai_setup.sql`, filled by `09b_crm_ai_fill.py` (F16) | region filter, not granted | `09_crm_ai_setup.sql` |
+| `crm_ai_run_log` | `09_crm_ai_setup.sql`, filled by `09b_crm_ai_fill.py` (F16) | chain-wide (FR-013) | none |
+| `gold_opportunity_sentiment`, `gold_weekly_at_risk_digest` | view in `09_crm_ai_setup.sql` (F16) | region filter | `09_crm_ai_setup.sql` |
 
 Also: `EXECUTE` is not granted on the functions unless G2 shows that querying needs it.
+
+## F16: AI on CRM notes
+
+`09_crm_ai_setup.sql` also creates `crm_ai_settings`, `v_crm_sentiment_input` and `v_crm_digest_input`. They are internal,
+unfiltered in their own definition and granted to no one. F16 grants are in `09c_crm_ai_grants.sql`, or in
+`09c_crm_ai_grants_open.sql` in open access mode, never in `05c`.
 
 ## Service principals of F14
 

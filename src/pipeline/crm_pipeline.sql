@@ -13,7 +13,7 @@ AS SELECT *, _metadata.file_path AS source_file
 FROM STREAM read_files(
   '/Volumes/${catalog}/${schema}/raw/odoo/crm_lead/',
   format => 'json',
-  schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN, x_contract_start STRING'
+  schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN, x_contract_start STRING, description STRING'
 );
 
 CREATE OR REFRESH STREAMING TABLE bronze_odoo_res_partner
@@ -69,6 +69,14 @@ AS SELECT
   b.won_status AS status,
   b.active,
   b.lost_reason_id_name AS lost_reason,
+  -- F16: the HTML description as plain text, NULL when blank. It stays in silver: no gold table holds it.
+  NULLIF(TRIM(regexp_replace(
+    replace(replace(replace(replace(replace(replace(replace(replace(
+      regexp_replace(b.description, '<[^>]*>', ' '),
+      concat('&nbsp', chr(59)), ' '), chr(160), ' '), concat('&lt', chr(59)), '<'), concat('&gt', chr(59)), '>'),
+      concat('&quot', chr(59)), '"'), concat('&#39', chr(59)), chr(39)), concat('&apos', chr(59)), chr(39)),
+      concat('&amp', chr(59)), '&'),
+    '[ \t\r\n]+', ' ')), '') AS description_text,
   CAST(b.x_contract_start AS DATE) AS contract_start_date,   -- optional custom field; NULL when absent
   CAST(b.date_open AS TIMESTAMP) AS opened_at,
   CAST(b.date_deadline AS DATE) AS expected_close_date,

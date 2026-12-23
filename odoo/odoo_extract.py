@@ -41,7 +41,8 @@ from odoo_client import OdooAuthError, OdooClient, OdooError, OdooRetriesExhaust
 
 logger = logging.getLogger("odoo.extract")
 
-# model -> (domain, fields). Only the columns the lakehouse needs; no HTML, images or attachments, and no personal
+# model -> (domain, fields). Only the columns the lakehouse needs; no images or attachments, no HTML except the one
+# free-text field of OPTIONAL_FIELDS below (the opportunity description, F16), and no personal
 # data nobody reads (no res.users logins). The company email is the one contact field: dim_crm_customer masks it for users
 # outside retail-hq. Every model here has a bronze or dim table in
 # src/pipeline/crm_pipeline.sql; stage, team, lost reason and salesperson names travel as <field>_name columns of crm.lead.
@@ -59,7 +60,8 @@ MODELS = {
 }
 # Custom fields requested only when the Odoo database has them (fields_get lists them), so an Odoo without the field still
 # extracts. crm.lead.x_contract_start is the first day of a B2B contract; the pipeline falls back to the close date without it.
-OPTIONAL_FIELDS = {"crm.lead": ["x_contract_start"]}
+# crm.lead.description is the HTML note of the opportunity (F16); the pipeline turns it into plain text in silver.
+OPTIONAL_FIELDS = {"crm.lead": ["x_contract_start", "description"]}
 PAGE = 500
 RECONCILE_MODELS = ("crm.lead", "res.partner")
 ID_PAGE = 1000

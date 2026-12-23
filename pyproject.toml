@@ -27,6 +27,8 @@ ignore = ["B905"]
 "src/0*.py" = ["E402", "E501"]
 "scripts/f14_smoke_test.py" = ["E402", "E501"]
 "scripts/f15_smoke_test.py" = ["E402", "E501"]
+"scripts/f16_smoke_test.py" = ["E402", "E501"]
+"scripts/f16_local_demo.py" = ["E402"]
 
 [tool.sqlfluff.core]
 dialect = "databricks"

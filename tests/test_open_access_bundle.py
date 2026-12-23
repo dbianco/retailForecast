@@ -46,6 +46,11 @@ def test_the_access_mode_variable_defaults_to_enforced():
     ("apply_access", {("access_is_open_apply", "false")}),
     ("apply_access_open", {("access_is_open_apply", "true")}),
     ("build_feature_table", {("apply_access", None), ("apply_access_open", None)}),
+    ("crm_ai_setup", {("apply_access", None), ("apply_access_open", None)}),
+    ("access_is_open_crm_ai", {("crm_ai_setup", None)}),
+    ("crm_ai_grants", {("access_is_open_crm_ai", "false")}),
+    ("crm_ai_grants_open", {("access_is_open_crm_ai", "true")}),
+    ("crm_ai", {("crm_ai_setup", None)}),
 ])
 def test_task_dependencies(task_key, expected):
     assert depends(task_key) == expected
@@ -53,7 +58,7 @@ def test_task_dependencies(task_key, expected):
 
 def test_only_the_joins_run_after_an_excluded_branch():
     joined = {key for key, task in tasks().items() if task.get("run_if") == "AT_LEAST_ONE_SUCCESS"}
-    assert joined == {"seed_data", "seed_odoo", "build_feature_table"}
+    assert joined == {"seed_data", "seed_odoo", "build_feature_table", "crm_ai_setup"}
     assert all("run_if" not in task for key, task in tasks().items() if key not in joined)
 
 

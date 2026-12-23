@@ -207,6 +207,34 @@
         "JOIN dim_product p ON c.product_id = p.product_id\n",
         "ORDER BY c.cover_days ASC NULLS LAST, st.store_name ASC, p.product_name ASC\n"
       ]
+    },
+    {
+      "name": "crm_opportunity_sentiment",
+      "displayName": "Opportunity sentiment",
+      "queryLines": [
+        "SELECT\n",
+        "  opportunity_name,\n",
+        "  customer_name,\n",
+        "  region,\n",
+        "  stage,\n",
+        "  status,\n",
+        "  sentiment\n",
+        "FROM gold_opportunity_sentiment\n",
+        "ORDER BY opened_date DESC, opportunity_id ASC\n"
+      ]
+    },
+    {
+      "name": "crm_at_risk_digest",
+      "displayName": "Weekly at-risk digest",
+      "queryLines": [
+        "SELECT\n",
+        "  region,\n",
+        "  week_start,\n",
+        "  message,\n",
+        "  customers\n",
+        "FROM gold_weekly_at_risk_digest\n",
+        "ORDER BY region\n"
+      ]
     }
   ],
   "pages": [
@@ -1398,6 +1426,154 @@
             "y": 13,
             "width": 6,
             "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "crm-opportunity-sentiment",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "crm_opportunity_sentiment",
+                  "fields": [
+                    {
+                      "name": "opportunity_name",
+                      "expression": "`opportunity_name`"
+                    },
+                    {
+                      "name": "customer_name",
+                      "expression": "`customer_name`"
+                    },
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "stage",
+                      "expression": "`stage`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    },
+                    {
+                      "name": "sentiment",
+                      "expression": "`sentiment`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "opportunity_name",
+                    "displayName": "Opportunity name"
+                  },
+                  {
+                    "fieldName": "customer_name",
+                    "displayName": "Customer name"
+                  },
+                  {
+                    "fieldName": "region",
+                    "displayName": "Region"
+                  },
+                  {
+                    "fieldName": "stage",
+                    "displayName": "Stage"
+                  },
+                  {
+                    "fieldName": "status",
+                    "displayName": "Status"
+                  },
+                  {
+                    "fieldName": "sentiment",
+                    "displayName": "Sentiment"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Opportunity sentiment (from the description, AI-labelled)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 19,
+            "width": 12,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "crm-at-risk-digest",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "crm_at_risk_digest",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "week_start",
+                      "expression": "`week_start`"
+                    },
+                    {
+                      "name": "message",
+                      "expression": "`message`"
+                    },
+                    {
+                      "name": "customers",
+                      "expression": "`customers`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "region",
+                    "displayName": "Region"
+                  },
+                  {
+                    "fieldName": "week_start",
+                    "displayName": "Week start"
+                  },
+                  {
+                    "fieldName": "message",
+                    "displayName": "Message"
+                  },
+                  {
+                    "fieldName": "customers",
+                    "displayName": "Customers"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Weekly at-risk customers (company-wide figures)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 27,
+            "width": 12,
+            "height": 7
           }
         }
       ]

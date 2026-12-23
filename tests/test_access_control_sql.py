@@ -12,6 +12,7 @@ import yaml
 from sql_harness import (
     ACCESS_SQL,
     APPLY_ACCESS_SQL,
+    CRM_AI_SETUP_SQL,
     FIXTURES,
     PIPELINE_SQL,
     RETAIL_PIPELINE_SQL,
@@ -31,6 +32,7 @@ from sql_harness import (
 from forecast_lib import FEATURES
 
 ROOT = Path(__file__).resolve().parent.parent
+CRM_AI_GRANTS_SQL = ROOT / "src" / "09c_crm_ai_grants.sql"
 CONTRACT = ROOT / "specs" / "008-region-row-filters" / "contracts" / "access-matrix.md"
 METRIC_VIEW_SQL = ROOT / "src" / "02_metric_view.sql"
 HQ = "retail-hq"
@@ -46,11 +48,12 @@ PIPELINE_TABLES = [
 ANY_REGION_TABLES = ["dim_crm_customer", "gold_customer_health"]
 NOTEBOOK_TABLES = [
     "gold_demand_forecast", "gold_demand_forecast_history", "forecast_accuracy", "gold_b2b_known_units", "gold_forecast_approved",
-    "pos_forecast_features",
+    "pos_forecast_features", "gold_opportunity_sentiment_cache", "gold_weekly_at_risk_digest_cache",
 ]
 # Chain-wide logs of F14: created by 05c so that they can be granted before the first publish or deploy
 F14_LOGS = ["feature_build_log", "feature_publish_log", "feature_deploy_log"]
 GROUP_RESTRICTIONS = ("chain-wide", "region filter, seven groups only")
+NOT_GRANTED = "region filter, not granted"
 FILTERED_TABLES = PIPELINE_TABLES + NOTEBOOK_TABLES
 
 
@@ -228,7 +231,7 @@ GRANT = re.compile(r"GRANT (USE CATALOG|USE SCHEMA|SELECT) ON (CATALOG|SCHEMA|TA
 
 def grants():
     found = []
-    for statement in split_notebook_statements(APPLY_ACCESS_SQL):
+    for statement in split_notebook_statements(APPLY_ACCESS_SQL) + split_notebook_statements(CRM_AI_GRANTS_SQL):
         if statement.upper().startswith(("GRANT", "REVOKE")):
             match = GRANT.match(statement)
             assert match, f"unexpected grant statement: {statement}"
@@ -239,6 +242,8 @@ def grants():
 def test_select_is_granted_on_exactly_the_contract_objects_to_the_right_principals():
     expected = set()
     for name, restriction, _ in contract_rows():
+        if restriction.startswith(NOT_GRANTED):
+            continue
         principals = GROUPS if restriction.startswith(GROUP_RESTRICTIONS) else ["account users"]
         expected |= {(f"workspace.retail_demo.{name}", principal) for principal in principals}
     selects = [(obj, principal) for privilege, _, obj, principal in grants() if privilege == "SELECT"]
@@ -261,6 +266,14 @@ def test_filters_are_applied_before_the_first_grant():
     statements = split_notebook_statements(APPLY_ACCESS_SQL)
     first_grant = next(i for i, s in enumerate(statements) if s.startswith("GRANT"))
     assert all(i < first_grant for i, s in enumerate(statements) if "ROW FILTER" in s or "assert_true" in s)
+
+
+def test_the_f16_files_hold_only_repeatable_statements():
+    allowed = re.compile(r"^(CREATE TABLE IF NOT EXISTS workspace\.retail_demo\.\w+ "
+                         r"|CREATE OR REPLACE VIEW workspace\.retail_demo\.\w+ "
+                         r"|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER )")
+    assert not [s for s in split_notebook_statements(CRM_AI_SETUP_SQL) if not allowed.match(s)]
+    assert all(s.startswith("GRANT SELECT ON ") for s in split_notebook_statements(CRM_AI_GRANTS_SQL))
 
 
 # ---- T023: completeness checks that stop a partial refresh from being granted ----
@@ -376,6 +389,11 @@ def test_job_order():
         "apply_access_open": {"access_is_open_apply"},
         "build_feature_table": {"apply_access", "apply_access_open"},
         "refresh_serving": {"build_feature_table"},
+        "crm_ai_setup": {"apply_access", "apply_access_open"},
+        "access_is_open_crm_ai": {"crm_ai_setup"},
+        "crm_ai_grants": {"access_is_open_crm_ai"},
+        "crm_ai_grants_open": {"access_is_open_crm_ai"},
+        "crm_ai": {"crm_ai_setup"},
     }
     paths = {key: t["notebook_task"]["notebook_path"] for key, t in tasks.items() if "notebook_task" in t}
     assert paths["access_functions"] == "./src/05_access_control.sql"
@@ -438,13 +456,13 @@ def test_each_filtered_object_declares_its_filter_where_the_contract_says():
         return any(re.search(pattern, s, flags=re.S) for s in statements)
 
     files = {"pipeline SQL": [RETAIL_PIPELINE_SQL, PIPELINE_SQL], "`05c_apply_access.sql`": [APPLY_ACCESS_SQL],
-             "`05_stock_cover.sql`": [STOCK_COVER_SQL]}
+             "`05_stock_cover.sql`": [STOCK_COVER_SQL], "`09_crm_ai_setup.sql`": [CRM_AI_SETUP_SQL]}
     checked = 0
     for name, _, applied_in in contract_rows():
         if applied_in in files:
             assert any(declares(path, name) for path in files[applied_in]), f"{name}: no filter in {applied_in}"
             checked += 1
-    assert checked == 14
+    assert checked == 18
 
 
 # ---- F14: forecast features ----

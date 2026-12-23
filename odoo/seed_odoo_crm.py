@@ -10,6 +10,7 @@ regional B2B teams. This script creates, through the JSON-2 API:
   - 7 industry tags for companies and 2 extra lost reasons
   - 150 business customers in the stores' cities
   - ~700 opportunities opened between Jan 2025 and Nov 2026: won, lost, and still open
+  - a written description (positive, neutral or negative in tone) on about 85% of the opportunities
 
 Usage (with ODOO_URL, ODOO_DB, ODOO_API_KEY set, see odoo_client.py):
     python seed_odoo_crm.py                      # uses ../data/stores/stores.csv
@@ -42,6 +43,47 @@ EXTRA_CONTRACTS = [
     (2, "Snacks", 3000, date(2026, 11, 20), date(2026, 11, 20)),
 ]
 
+# F16: opportunity notes, by tone. Synthetic English text with no names, addresses or phone numbers.
+NO_DESCRIPTION_SHARE = 0.15
+DESCRIPTIONS = {
+    "positive": [
+        "Very enthusiastic after the tasting, wants to start as soon as possible.",
+        "Loved the delivery schedule we proposed and asked for the contract draft.",
+        "Great meeting, the manager praised product quality and plans to expand the order.",
+        "Happy with the trial month and ready to commit to a longer agreement.",
+        "Excellent feedback from the kitchen team, they want more categories next quarter.",
+        "Pleased with our prices and confirmed the budget is already approved.",
+        "Warm reception, they recommended us to another branch of their group.",
+        "Keen to replace their current supplier and impressed by our reliability.",
+        "Delighted with the samples and asked how quickly we can deliver.",
+        "Strong interest, the owner called back the same day to move forward.",
+    ],
+    "neutral": [
+        "Requested a price list for the monthly supply.",
+        "First call held, decision expected after their internal review.",
+        "Asked about delivery days and minimum order size.",
+        "Comparing offers from several suppliers before deciding.",
+        "Sent the proposal, waiting for a reply from purchasing.",
+        "Meeting moved to next month at their request.",
+        "They need the quote split by product category.",
+        "Current contract with another supplier ends later this year.",
+        "Purchasing contact changed, the proposal was forwarded to the new one.",
+        "Order volume depends on how the high season goes.",
+    ],
+    "negative": [
+        "Unhappy with the price, says it is far above what they pay today.",
+        "Complained that the last sample delivery arrived late and incomplete.",
+        "Frustrated by slow answers and thinking about dropping the talks.",
+        "Budget was cut and they doubt they can sign at all.",
+        "Disappointed with the limited range in two categories.",
+        "The manager was cold in the meeting and prefers the current supplier.",
+        "Worried about stock shortages after hearing about missed orders.",
+        "Rejected the payment terms and asked us to stop calling for now.",
+        "Annoyed by an invoicing mistake in the trial order.",
+        "Lost interest after the quality of one batch fell short.",
+    ],
+}
+
 INDUSTRIES = {
     # industry: (count, median monthly contract USD, base win rate, main category of interest)
     "Restaurant": (34, 4000, 0.45, "Beverages"),
@@ -69,6 +111,17 @@ LOST_WEIGHTS = {"Too expensive": 0.35, "Chose a competitor": 0.30, "Not enough s
 
 def dt(d: date, hour: int = 10) -> str:
     return datetime(d.year, d.month, d.day, hour).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def sample_descriptions(count: int) -> list[str | None]:
+    """The description of each opportunity in creation order, as Odoo stores it (HTML), or None.
+
+    Its own random stream, so every other seeded value stays identical.
+    """
+    rng = np.random.default_rng(SEED + 2)
+    texts = [text for tone in DESCRIPTIONS.values() for text in tone]
+    return [None if rng.random() < NO_DESCRIPTION_SHARE else f"<p>{texts[int(rng.integers(len(texts)))]}</p>"
+            for _ in range(count)]
 
 
 def by_name(client: OdooClient, model: str, domain=None) -> dict[str, int]:
@@ -223,6 +276,10 @@ def run():
         })
         counts["won"] += 1
         n_opps += 1
+
+    for vals, description in zip(lead_vals, sample_descriptions(len(lead_vals))):
+        if description:
+            vals["description"] = description
 
     for k in range(0, len(lead_vals), 200):
         odoo.create("crm.lead", lead_vals[k:k + 200])

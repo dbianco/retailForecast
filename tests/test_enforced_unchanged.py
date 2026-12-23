@@ -17,7 +17,7 @@ BLOBS = {
     "src/05_access_control.sql": "bdd526507b148f1680438ad7e48f723012ecc5e4",
     "src/05c_apply_access.sql": "cb8f5c75af33fa47483ab1ea4f9f17b0e55cd972",
     "src/pipeline/retail_pipeline.sql": "a4ce7023f880b163f32208e09c904674090d1a58",
-    "src/pipeline/crm_pipeline.sql": "4ddaae6a7c2c1007b636841b392d17b16ae524ae",
+    "src/pipeline/crm_pipeline.sql": "f8d8b9d3e25207eb8810175dac6e43ed411b4a69",
 }
 
 REGION = "WITH ROW FILTER ${catalog}.${schema}.retail_can_see_region ON (region)"

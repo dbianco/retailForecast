@@ -152,7 +152,7 @@ def _dataset_11() -> str:
     text = DASHBOARD_SQL.read_text()
     block = text.split("-- Dataset 11: stock_cover", 1)[1]
     lines = [ln for ln in block.splitlines() if not ln.startswith("--")]
-    return "\n".join(lines).strip().rstrip(";")
+    return "\n".join(lines).split(";", 1)[0].strip()  # later datasets follow in the file
 
 
 def test_dashboard_dataset_11_matches_an_independent_computation():

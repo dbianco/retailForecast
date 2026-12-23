@@ -3,7 +3,9 @@
 # volume (`setup_schema`), access functions (`access_functions`), synthetic CSVs (`seed_data`), Lakeflow pipeline
 # (`refresh_pipeline`), the demand forecast (`demand_forecast`), the stock cover views (`stock_cover`), the metric view
 # (`metric_view`), the row filters and grants (`apply_access`), the serving feature table (`build_feature_table`) and, when
-# the separate serving/ bundle is deployed, the refresh of the forecast endpoint (`refresh_serving`, F14). Everything here can also be created by hand in the UI
+# the separate serving/ bundle is deployed, the refresh of the forecast endpoint (`refresh_serving`, F14). After the grants,
+# F16 creates the AI caches and views on CRM notes (`crm_ai_setup`), grants them (`crm_ai_grants` or `crm_ai_grants_open`) and
+# calls the model for what is missing (`crm_ai`). Everything here can also be created by hand in the UI
 # (see README's "How to run it").
 #
 # Region-based access (access_mode=enforced, the default) needs the groups retail-hq and retail-region-* to exist before
@@ -93,7 +95,8 @@ resources:
       name: retail-demo-daily
       description: >-
         Create the access functions, refresh the sales pipeline, retrain the demand forecast and score the next 28 days,
-        build the stock cover views and the metric view, then apply the row filters and grants
+        build the stock cover views and the metric view, then apply the row filters and grants, and label the CRM notes
+        with AI
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
         timezone_id: America/Argentina/Cordoba
@@ -225,6 +228,39 @@ resources:
             base_parameters:
               catalog: ${var.catalog}
               schema: ${var.schema}
+        # F16: AI result caches, their row filters and the views the dashboard reads. No grant here.
+        - task_key: crm_ai_setup
+          depends_on:
+            - task_key: apply_access
+            - task_key: apply_access_open
+          run_if: AT_LEAST_ONE_SUCCESS
+          notebook_task:
+            notebook_path: ./src/09_crm_ai_setup.sql
+        - task_key: access_is_open_crm_ai
+          depends_on:
+            - task_key: crm_ai_setup
+          condition_task:
+            op: EQUAL_TO
+            left: ${var.access_mode}
+            right: open
+        - task_key: crm_ai_grants
+          depends_on:
+            - task_key: access_is_open_crm_ai
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./src/09c_crm_ai_grants.sql
+        - task_key: crm_ai_grants_open
+          depends_on:
+            - task_key: access_is_open_crm_ai
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./src/09c_crm_ai_grants_open.sql
+        # F16: the only step that calls AI, and only for what is not stored yet. Nothing depends on it.
+        - task_key: crm_ai
+          depends_on:
+            - task_key: crm_ai_setup
+          notebook_task:
+            notebook_path: ./src/09b_crm_ai_fill.py
 
 targets:
   dev:

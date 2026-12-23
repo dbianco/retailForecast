@@ -58,7 +58,7 @@ The generator builds in realistic patterns so the dashboard and the model have s
 
 | Odoo model | Records | Fields extracted |
 | --- | --- | --- |
-| crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, x\_contract\_start (when the field exists), write\_date |
+| crm.lead (opportunities, including lost ones, which Odoo archives) | 700 | name, customer, team, salesperson, stage, tags, expected\_revenue, probability, won\_status, lost reason, date\_open, date\_deadline, date\_closed, x\_contract\_start and description (when the field exists), write\_date |
 | res.partner (companies) | 151 | name, email, city, country, industry tag, write\_date |
 | crm.tag, res.partner.category | 12, 7 | store tags, industry tags |
 
@@ -102,14 +102,16 @@ In the pipeline, `bronze_odoo_id_snapshots` keeps every snapshot, `crm_latest_sn
 | Layer | Table | Type | What it holds |
 | --- | --- | --- | --- |
 | Bronze | bronze\_odoo\_crm\_lead, bronze\_odoo\_res\_partner | Streaming tables | Every extracted record version, read incrementally from the JSON Lines files |
-| Silver | silver\_crm\_opportunities | Materialized view | Latest version of each opportunity (highest write\_date wins); rejects negative amounts |
+| Silver | silver\_crm\_opportunities | Materialized view | Latest version of each opportunity (highest write\_date wins); rejects negative amounts; the HTML description as plain text in `description_text` |
 | Silver | dim\_crm\_customer, dim\_crm\_tag, dim\_crm\_industry | Materialized views | Companies with industry; tags with the store code parsed from the name |
 | Gold | gold\_crm\_opportunities | Materialized view | Each opportunity with industry, serving store, region, category (from the `Cat:` tag), start date, status (won, lost, open), weighted value and days to close |
 | Gold | gold\_b2b\_contracts | Materialized view | One row per won, active contract: store, category, monthly value, start date (the close date when the field is empty) and whether it is usable, with the reason when not |
 | Gold | gold\_store\_b2b\_monthly | Materialized view | Per store and month: retail revenue from gold\_daily\_sales next to B2B deals won, lost and their contract value |
 | Gold | gold\_customer\_health | Materialized view | One row per company with opportunities: the four health figures, points, level and the regions that may see it (see "Customer health score in Odoo") |
 
-The last table is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
+F16 adds `gold_opportunity_sentiment` and `gold_weekly_at_risk_digest` (views over these tables and two result caches, see "AI on CRM notes").
+
+The table `gold_store_b2b_monthly` is where the two sources meet: it puts the point-of-sale view and the CRM view of each store on one row.
 
 ## Access control
 
@@ -125,11 +127,11 @@ Regional managers see only their own region's stores and B2B accounts, through U
 | Member of one or more region groups | Rows of those regions; customer email as `***` |
 | Any other account user | The filtered objects with zero rows; no access to the chain-wide objects |
 
-- **Filtered objects:** `dim_store`, `gold_daily_sales` (and so `sales_metrics`), `gold_crm_opportunities`, `gold_store_b2b_monthly`, `gold_b2b_contracts`, `dim_crm_customer`, `gold_customer_health`, `gold_demand_forecast`, `gold_demand_forecast_history`, `forecast_accuracy`, `gold_b2b_known_units` and `gold_stock_cover`. A row without a known region is visible to HQ only. A customer is visible to every region where it has an opportunity; one with none, to HQ only.
-- **Chain-wide objects:** `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality` and `replenishment_params`. This is an accepted exposure: a regional user sees promotion lift averaged over all stores, including rows whose promotion ran in one region only (so those figures are that region's), and other regions' planned promotions.
-- **Not granted:** the raw volume, the bronze and silver tables, `crm_latest_snapshot`, `dim_crm_tag`, `dim_crm_industry` and `gold_crm_deleted_records`. The setup does not revoke anything: check that the test users have no inherited `SELECT` or `READ VOLUME` with `SHOW GRANTS ON CATALOG workspace`, `SHOW GRANTS ON SCHEMA workspace.retail_demo` and `SHOW GRANTS ON VOLUME workspace.retail_demo.raw`, and revoke it if they do.
+- **Filtered objects:** `dim_store`, `gold_daily_sales` (and so `sales_metrics`), `gold_crm_opportunities`, `gold_store_b2b_monthly`, `gold_b2b_contracts`, `dim_crm_customer`, `gold_customer_health`, `gold_demand_forecast`, `gold_demand_forecast_history`, `forecast_accuracy`, `gold_b2b_known_units`, `gold_stock_cover`, `gold_opportunity_sentiment` and `gold_weekly_at_risk_digest` (F16). A row without a known region is visible to HQ only. A customer is visible to every region where it has an opportunity; one with none, to HQ only.
+- **Chain-wide objects:** `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality`, `replenishment_params` and `crm_ai_run_log` (F16, counts only). This is an accepted exposure: a regional user sees promotion lift averaged over all stores, including rows whose promotion ran in one region only (so those figures are that region's), and other regions' planned promotions.
+- **Not granted:** the raw volume, the bronze and silver tables, `crm_latest_snapshot`, `dim_crm_tag`, `dim_crm_industry`, `gold_crm_deleted_records` and, for F16, the two result caches, the input views and `crm_ai_settings`. The setup does not revoke anything: check that the test users have no inherited `SELECT` or `READ VOLUME` with `SHOW GRANTS ON CATALOG workspace`, `SHOW GRANTS ON SCHEMA workspace.retail_demo` and `SHOW GRANTS ON VOLUME workspace.retail_demo.raw`, and revoke it if they do.
 
-**How it is applied.** `src/05_access_control.sql` creates the functions before the pipeline. The pipeline tables declare their filter and the email mask in their definitions, `src/05_stock_cover.sql` filters its view, and `src/05c_apply_access.sql`, at the end of the job, filters the tables written by the forecast notebook, checks that the refresh was complete and grants `SELECT`. `databricks bundle run retail_daily` does all of it.
+**How it is applied.** `src/05_access_control.sql` creates the functions before the pipeline. The pipeline tables declare their filter and the email mask in their definitions, `src/05_stock_cover.sql` filters its view, and `src/05c_apply_access.sql`, at the end of the job, filters the tables written by the forecast notebook, checks that the refresh was complete and grants `SELECT`. F16 filters its caches in `src/09_crm_ai_setup.sql` and grants its three readable objects in `src/09c_crm_ai_grants.sql`. `databricks bundle run retail_daily` does all of it.
 
 **Requirements.** In `enforced` mode (the default) the seven groups must exist before `databricks bundle deploy` (the dashboard permissions name them) and before the job runs (the grants name them). The identity that deploys, owns the pipeline and runs the job must be in `retail-hq`: a refresh reads filtered tables with the owner's groups. The job stops at its first access task if the job identity is not, and at the last one if the tables came out partial. A workspace that cannot have account groups uses "Open access mode" below, which restricts nothing.
 
@@ -160,6 +162,8 @@ The target `open` sets two values at once, `access_mode=open` and `dashboard_rea
 
 In `open` mode the job runs `05_access_control_open.sql` (same function names and signatures, everything visible, no `retail-hq` check) and `05c_apply_access_open.sql` (grants object by object to `account users` only; the completeness checks that depend on groups are dropped). The pipeline SQL, the row filters and the tables are the same in both modes.
 
+In F16, `open` mode means that **every workspace user sees every opportunity label and every region's digest**: there is no regional access control. The job runs `09c_crm_ai_grants_open.sql` instead of `09c_crm_ai_grants.sql`; the two differ only in who reads the run log (and in their header), and neither grants the caches.
+
 Elsewhere:
 
 - The F9 review app has no group rule of its own, so it shows every store, and every user can adjust and approve any of them. To copy approved lines, set the widget `access_mode` of `06_sync_approvals.py` to `open`.
@@ -183,6 +187,7 @@ REVOKE SELECT ON TABLE workspace.retail_demo.feature_deploy_log FROM `account us
 REVOKE SELECT ON VIEW workspace.retail_demo.v_feature_freshness FROM `account users`;
 REVOKE SELECT ON TABLE workspace.retail_demo.dim_product_catalog FROM `account users`;
 REVOKE SELECT ON TABLE workspace.retail_demo.dim_product_embedding FROM `account users`;
+REVOKE SELECT ON TABLE workspace.retail_demo.crm_ai_run_log FROM `account users`;
 ```
 
 - `enforced` to `open`: the group grants stay and `account users` grants are added, which **widens access** to everyone in the workspace.
@@ -285,7 +290,7 @@ Business users get two ways in: a published AI/BI dashboard for the regular view
 
 **One definition per KPI.** The metric view `sales_metrics` defines revenue, units sold, gross margin, margin %, average selling price and the share of revenue sold on promotion. These are defined once, on top of `gold_daily_sales`. Dashboards, Genie and ad hoc SQL query it with `MEASURE(revenue)`, so they cannot disagree.
 
-**Dashboard “Retail sales and demand”** (eleven datasets on three pages: Overview, Demand and stock, B2B). It is deployed from Git: the definition is `src/dashboards/retail_sales_demand.lvdash.json`, declared as the bundle resource `retail_dashboard`. `src/03_dashboard_queries.sql` documents the same eleven queries, and a test fails when the two differ. Dataset queries use unqualified table names; the resource sets the default catalog and schema from the bundle variables `catalog` and `schema`, and the SQL warehouse comes from the variable `warehouse_id` (looked up by the name "Serverless Starter Warehouse"; override with `--var warehouse_id=<id>`). `databricks bundle deploy` creates and publishes it. The widgets are empty or show errors until `retail_daily` has run once.
+**Dashboard “Retail sales and demand”** (thirteen datasets on three pages: Overview, Demand and stock, B2B). It is deployed from Git: the definition is `src/dashboards/retail_sales_demand.lvdash.json`, declared as the bundle resource `retail_dashboard`. `src/03_dashboard_queries.sql` documents the same thirteen queries, and a test fails when the two differ. Dataset queries use unqualified table names; the resource sets the default catalog and schema from the bundle variables `catalog` and `schema`, and the SQL warehouse comes from the variable `warehouse_id` (looked up by the name "Serverless Starter Warehouse"; override with `--var warehouse_id=<id>`). `databricks bundle deploy` creates and publishes it. The widgets are empty or show errors until `retail_daily` has run once.
 
 **Edit loop.** Change the dashboard in the workspace UI, then export it with `databricks bundle generate dashboard --resource retail_dashboard --force` (or the UI export). Put the file back to the repository format: pretty-printed with 2-space indent, unqualified table names (no `workspace.retail_demo.`), bundle variables instead of ids. Mirror any query change into `src/03_dashboard_queries.sql`, run `pytest tests/test_dashboard_definition.py`, commit, open a pull request and deploy after review. The Git version wins: the next `bundle deploy` overwrites edits made in the UI.
 
@@ -307,8 +312,47 @@ The B2B page uses the Odoo CRM tables:
 | Retail vs. B2B by quarter | Retail revenue as bars and new B2B monthly contract value as a line, filterable by region |
 | B2B win rate | Win rate and average days to win, by industry and region |
 | Lost reasons | Deals lost and their monthly value, by reason |
+| Opportunity sentiment | Dataset 12: one row per opportunity the viewer may see, newest opened first, with its AI label or "no label" (F16) |
+| Weekly at-risk customers (company-wide figures) | Dataset 13: one row per region with this week's digest, "Nothing at risk." or "No digest for this week yet." (F16) |
 
 **Genie space “Retail sales assistant”** (`genie/genie_space_setup.md`). It covers the metric view, the gold tables (including the two CRM tables), the forecast and its accuracy table. Its instructions tell Genie that expected\_revenue is a monthly contract value and that retail revenue and B2B contract value must never be added together. It has instructions on business rules (USD, net revenue, summer months, how to read the error metrics), nine sample questions and one trusted SQL query. Typical questions: “Which 5 products grew the most in the last 3 months?” or “What is the forecast for Cola 2.25L at Cordoba Shopping over the next two weeks?”. Once published, the dashboard and the Genie space both show up for business users in Genie One.
+
+## AI on CRM notes (F16)
+
+Each opportunity description gets a sentiment label (positive, neutral or negative), and each region gets a weekly text about its five most at-risk customers (health level `low`, F10). **Nothing in this section has run in a workspace**: the widgets have not shown real AI output, and [gates](specs/017-ai-functions-crm-notes/gates.md) lists what is unverified, including whether Free Edition serves the model at all. It works only in `workspace.retail_demo`.
+
+**Descriptions are sent to a hosted model.** The sample texts hold no personal data, but the notes of a real CRM may. The first 4,000 characters of each are sent; the description itself is never shown in the dashboard or copied to a gold table.
+
+**How it works.** `ai_query` on `system.ai.meta-llama-3-3-70b-instruct` with temperature 0, `max_tokens` 300 and the project's own prompts. Results are stored in two Delta tables keyed by a fingerprint of the input and of the settings, so only new or changed items are paid for. A second run over unchanged data in the same week makes no call. Views show only results that match the current text, settings, week and region, and no view or dashboard query calls AI. The digest amounts are company-wide monthly contract values, also for a company with customers in several regions.
+
+**Run order.** `retail_daily` does it after the access tasks: `crm_ai_setup` (`src/09_crm_ai_setup.sql`) → `crm_ai_grants` or `crm_ai_grants_open` (`src/09c_*.sql`), and `crm_ai` (`src/09b_crm_ai_fill.py`). No other task depends on them, and `crm_ai` fails only when every attempted call failed. A text whose answer is never accepted is retried on every run; if it is the only item left to do, that run fails until the description or the settings change. The schedule stays paused.
+
+```bash
+databricks bundle deploy --profile <name> [-t open]
+databricks bundle run retail_daily --profile <name> [-t open]
+```
+
+**Running the fill alone.** After the job has run once, open `src/09b_crm_ai_fill.py` in the workspace and run it. It stops before changing anything when your identity does not see all regions (`retail-hq` in `enforced` mode). The fill also replaces the settings view and writes to the caches, and the grant notebooks give only `SELECT`, so run it as the owner of those objects or with equivalent privileges.
+
+**Cost in calls.** One per distinct description text without a label, plus at most one per region and week. On the sample that is about 30 sentiment calls and at most 6 digest calls. Each run appends its counts (`sentiment_calls`, `digest_calls`, `reused`, `removed`, `failed`) to `crm_ai_run_log`.
+
+**Changing the settings.** Edit the model, a parameter or a prompt between `-- settings begin` and `-- settings end` in `src/09_crm_ai_setup.sql` and deploy. The identifier `model_pin` is computed from those values. Once the setup task or the fill has run, results made with other settings are no longer shown, and the fill removes them **before** it makes any call, so do not change settings while calls are failing.
+
+**A workspace that already ran the pipeline** does not read the edited sample file again (it keeps its name). After a run of `retail_daily` has copied it to the volume, fully refresh the raw opportunity table and run the job again:
+
+```bash
+databricks bundle run retail_pipeline --full-refresh table:bronze_odoo_crm_lead --profile <name> [-t open]
+databricks bundle run retail_daily --profile <name> [-t open]
+```
+
+The refresh reloads only the files still in the volume. A fresh workspace needs none of this. For a live CRM, run `python odoo/odoo_extract.py --full --volume /Volumes/workspace/retail_demo/raw` once so that existing opportunities carry their description. A demo CRM seeded before F16 has none: recreate it.
+
+**Offline demo.** No network or account; the answers are canned stand-ins, **not AI output**:
+
+```bash
+pip install -r requirements-dev.txt
+python scripts/f16_local_demo.py
+```
 
 ## Demand forecast
 
@@ -466,10 +510,10 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 **Pipeline, model, dashboard and Genie**
 
 9. Create an ETL pipeline named `retail-demo-pipeline` (catalog `workspace`, schema `retail_demo`, serverless) with both `src/pipeline/retail_pipeline.sql` and `src/pipeline/crm_pipeline.sql` as source. Under Advanced, Configuration, add the keys `catalog` = `workspace` and `schema` = `retail_demo`: the SQL reads the volume paths from them (`/Volumes/${catalog}/${schema}/raw/`; the bundle sets them for you). Run it.
-10. Run `src/02_metric_view.sql`, `src/04_demand_forecast.py`, `src/05_stock_cover.sql` and, last, `src/05c_apply_access.sql` (row filters and grants; `src/05c_apply_access_open.sql` in open access mode).
+10. Run `src/02_metric_view.sql`, `src/04_demand_forecast.py`, `src/05_stock_cover.sql` and, then, `src/05c_apply_access.sql` (row filters and grants; `src/05c_apply_access_open.sql` in open access mode). For F16 run `src/09_crm_ai_setup.sql`, `src/09c_crm_ai_grants.sql` (or `src/09c_crm_ai_grants_open.sql`) and `src/09b_crm_ai_fill.py`.
 11. Deploy the dashboard with `databricks bundle deploy` (it is part of the bundle, see "Dashboard and Genie"; on a workspace without the retail groups use `databricks bundle deploy -t open`, see "Open access mode"). It needs the tables of steps 9 and 10 to show data.
 12. Create the Genie space following `genie/genie_space_setup.md`.
-13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `access_mode_check` → `access_functions` (or `access_functions_open`) → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → (`demand_forecast` → `stock_cover`, and `metric_view`) → `apply_access` (or `apply_access_open`) → `build_feature_table` → `refresh_serving`. On a fresh workspace with the groups in place, or with `access_mode=open`, this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end. The end-to-end runs reported below were made before the access tasks were added.
+13. Optional: `databricks bundle deploy` with the included `databricks.yml` creates the pipeline and a daily job that chains `setup_schema` → `access_mode_check` → `access_functions` (or `access_functions_open`) → (`seed_data` + `seed_odoo`) → `refresh_pipeline` → (`demand_forecast` → `stock_cover`, and `metric_view`) → `apply_access` (or `apply_access_open`) → `build_feature_table` → `refresh_serving`, and beside it `crm_ai_setup` → (`crm_ai_grants` or `crm_ai_grants_open`, and `crm_ai`). On a fresh workspace with the groups in place, or with `access_mode=open`, this replaces steps 3, 4, the sample-Odoo upload in the CRM block, 9 and 10: `databricks bundle run retail_daily` takes it end-to-end. The end-to-end runs reported below were made before the access tasks were added.
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
@@ -685,7 +729,7 @@ The code and data in this repository:
 | src/pipeline/retail\_pipeline.sql | Lakeflow pipeline, sales part: bronze, silver, gold |
 | src/pipeline/crm\_pipeline.sql | Lakeflow pipeline, Odoo CRM part: bronze, silver, gold |
 | src/02\_metric\_view.sql | Notebook: metric view sales\_metrics |
-| src/03\_dashboard\_queries.sql | Eleven dashboard datasets, with the widget for each (documentation; kept in sync with the JSON by a test) |
+| src/03\_dashboard\_queries.sql | Thirteen dashboard datasets, with the widget for each (documentation; kept in sync with the JSON by a test) |
 | src/dashboards/retail\_sales\_demand.lvdash.json | The deployed dashboard definition (bundle resource `retail_dashboard`) |
 | tests/test\_dashboard\_definition.py | CI check of the dashboard file and its consistency with the query file |
 | src/05\_stock\_cover.sql, src/05b\_low\_cover\_alert.sql | Notebook: views replenishment\_params and gold\_stock_cover; the low-cover alert query |
@@ -695,6 +739,8 @@ The code and data in this repository:
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
 | src/05\_access\_mode\_check.sql, src/05\_access\_control\_open.sql, src/05c\_apply\_access\_open.sql | Notebooks: open access mode (no regional access control, not run yet) |
+| src/09\_crm\_ai\_setup.sql, src/09b\_crm\_ai\_fill.py, src/09c\_crm\_ai\_grants.sql, src/09c\_crm\_ai\_grants\_open.sql, src/crm\_ai\_lib.py | AI on CRM notes: caches, settings and views, the fill and its logic, grants per access mode (not run yet) |
+| scripts/f16\_local\_demo.py, scripts/f16\_smoke\_test.py | Offline demo of the AI fill with canned answers; workspace smoke test of the model call (not run yet) |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
 | src/08\_build\_feature\_table.py, src/08b\_publish\_online\_features.py, src/08c\_trigger\_serving\_refresh.py, src/serving\_lib.py | Serving feature table, online publish and endpoint deploy, daily trigger, and their logic (not run yet) |
 | serving/, scripts/f14\_setup.py, scripts/f14\_smoke\_test.py | Serving bundle, one-time admin setup and workspace smoke test (not run yet) |
