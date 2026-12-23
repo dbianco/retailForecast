@@ -9,7 +9,7 @@ This feature's external interface is the set of named checks it publishes on pul
 | Item | Contract |
 | --- | --- |
 | File | `.github/workflows/ci.yml` |
-| Triggers | `pull_request` with `branches: [main]` and `types: [opened, synchronize, reopened]`; `workflow_dispatch` |
+| Triggers | `pull_request` with `branches: [main]` and `types: [opened, synchronize, reopened]`; `push` to `main` and `nsandrin-clean` (lint and test on direct pushes; trusted for `bundle-validate`); `workflow_dispatch` (trusted, write access only) |
 | Permissions | `contents: read` (workflow level); no job asks for more |
 | Concurrency | `group: ci-${{ github.event.pull_request.number \|\| github.ref }}`, `cancel-in-progress: true` |
 | Runner | `ubuntu-latest`, Python `3.11` |

@@ -8,6 +8,7 @@ builtins = ["spark", "dbutils", "display"]
 
 [tool.sqlfluff.core]
 dialect = "databricks"
+templater = "raw"
 rules = "LT01,LT02"
 large_file_skip_byte_limit = 0
 
@@ -18,7 +19,10 @@ tab_space_size = 2
 select = ["E4", "E7", "E9", "F"]
 
 [tool.ruff.lint.per-file-ignores]
-# Existing notebooks retain their original imports and variables for this CI-only change.
+# Each ignore keeps existing runtime code untouched (FR-013); do not add one without a reason.
+# Unused `store_idx` lookup in the generator; removing it would edit runtime code.
 "src/01_generate_data.py" = ["F841"]
+# Databricks notebook: imports follow `%pip` + restartPython() cells (E402); unused `pandas` import (F401).
 "src/04_demand_forecast.py" = ["F401", "E402"]
+# `l` loop variable in the NUMERIC list comprehension; renaming it would edit runtime code.
 "src/forecast_lib.py" = ["E741"]

@@ -1,14 +1,27 @@
 name: CI
 
+# Triggers (contracts/ci-checks.md "Workflow"):
+# - pull_request into main: the merge gate (required checks lint, test, bundle-validate).
+# - push to main and nsandrin-clean: lint and test also run on direct pushes (coordinator
+#   override of research R1, which dropped `push`). A push comes from someone with write
+#   access, so bundle-validate treats it as trusted.
+# - workflow_dispatch: manual re-run; only users with write access can trigger it, so the
+#   trust gate treats it as trusted (resolves plan-review warning 2).
+# Never use the privileged "_target" variant of the PR trigger: it would expose secrets to fork code.
 on:
   pull_request:
-    branches: [main, dbianco, nsandrin-clean]
+    branches: [main]
     types: [opened, synchronize, reopened]
   push:
-    branches: [main, feature/F1-nsandrin-ci]
+    branches: [main, nsandrin-clean]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 # Job names are the required status checks for branch protection (see CONTRIBUTING.md).
 # Do not rename them without updating the rule.
@@ -19,6 +32,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -28,37 +43,72 @@ jobs:
       - name: Lint Python (ruff)
         run: ruff check .
       - name: Lint SQL (sqlfluff)
+        # Run even if ruff failed, so one run reports every finding; the job still fails.
+        if: ${{ !cancelled() }}
         run: sqlfluff lint src
+
   test:
+    name: test
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements-test.txt
       - run: pip install -r requirements-test.txt
-      - run: python -m pytest -q
+      - name: Run tests (pytest)
+        run: python -m pytest -q --durations=5
         timeout-minutes: 1
 
   bundle-validate:
+    name: bundle-validate
+    # No job-level `if`: a skipped required check counts as passing (research R12),
+    # so untrusted runs fail with an explanation instead of being skipped.
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: databricks-validate
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764
-        with:
-          version: 1.32.0
-      - name: Validate bundle without deployment
+      - name: Trust gate (fork and bot pull requests)
+        # Event values go through env, never inline in the script (script injection).
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          untrusted=false
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            untrusted=true
+          fi
+          case "$ACTOR" in *"[bot]") untrusted=true ;; esac
+          if [ "$untrusted" = "true" ]; then
+            msg="Bundle validation needs repository secrets, which are not available to pull requests from forks or bots. A maintainer must push this branch to the repository and open the PR from there."
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$msg"
+            exit 1
+          fi
+          echo "Trusted run ($EVENT_NAME): continuing to bundle validation."
+      - name: Check credentials are configured
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |
-          test -n "$DATABRICKS_HOST" && test -n "$DATABRICKS_TOKEN" || exit 1
-          databricks bundle validate
+          if [ -z "$DATABRICKS_HOST" ] || [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "::error::Bundle validation credentials are missing: set repository secrets DATABRICKS_HOST and DATABRICKS_TOKEN"
+            exit 1
+          fi
+      - uses: databricks/setup-cli@d6159e42bf2213e1392ee66089e8cb402dd61764 # v1.32.0
+        with:
+          version: 1.32.0
+      - name: Validate bundle (no deployment)
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: databricks bundle validate --target dev

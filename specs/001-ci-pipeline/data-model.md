@@ -105,7 +105,7 @@ The committed `data/` directory is never written to: the output goes to pytest's
 | Field | Values |
 | --- | --- |
 | `name` | `lint` \| `test` \| `bundle-validate`, which are also the branch-protection required-check names |
-| `trigger` | `pull_request` into `main` (opened, synchronize, reopened), or `workflow_dispatch` |
+| `trigger` | `pull_request` into `main` (opened, synchronize, reopened), `push` to `main` or `nsandrin-clean`, or `workflow_dispatch` |
 | `result` | `success` \| `failure` \| `cancelled` (a newer push to the same PR supersedes the run) |
 | `timeout` | 5 min per job; 1 min for the pytest step |
 

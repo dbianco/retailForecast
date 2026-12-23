@@ -181,6 +181,8 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 
 Free Edition limits apply: one small SQL warehouse, serverless only, no outbound connections to private servers, and non-commercial use. The demo stays within them because it uses only synthetic data.
 
+**Contributing.** Every pull request into `main` must pass three CI checks: `lint`, `test` and `bundle-validate`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the local commands, the required secrets and the branch protection rule.
+
 ## Files and next steps
 
 The code and data in this repository:
