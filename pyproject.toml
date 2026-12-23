@@ -1,17 +1,17 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "odoo", "apps/forecast_review", "observability/local", "observability/local/exporters",
+pythonpath = ["src", "odoo", "apps/forecast_review", "apps/catalog_search", "observability/local", "observability/local/exporters",
               "observability/local/receiver", "scripts"]
 
 [tool.coverage.run]
-source = ["odoo", "apps/forecast_review"]
-omit = ["odoo/seed_odoo_crm.py", "apps/forecast_review/app.py"]
+source = ["odoo", "apps/forecast_review", "apps/catalog_search"]
+omit = ["odoo/seed_odoo_crm.py", "apps/forecast_review/app.py", "apps/catalog_search/app.py"]
 
 [tool.ruff]
 line-length = 130
 target-version = "py39"  # the code also runs locally on Python 3.9
 # Directories whose modules are imported side by side by scripts and notebooks
-src = ["src", "odoo", "apps/forecast_review", "observability/local", "observability/local/exporters",
+src = ["src", "odoo", "apps/forecast_review", "apps/catalog_search", "observability/local", "observability/local/exporters",
        "observability/local/receiver", "scripts"]
 extend-exclude = ["data", "extract"]
 # Names Databricks injects into notebooks
@@ -26,6 +26,7 @@ ignore = ["B905"]
 # Databricks notebooks: imports follow `# COMMAND ----------` cells, and `# MAGIC` markdown lines are long.
 "src/0*.py" = ["E402", "E501"]
 "scripts/f14_smoke_test.py" = ["E402", "E501"]
+"scripts/f15_smoke_test.py" = ["E402", "E501"]
 
 [tool.sqlfluff.core]
 dialect = "databricks"

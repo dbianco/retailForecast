@@ -64,6 +64,27 @@ CREATE TABLE IF NOT EXISTS workspace.retail_demo.pos_forecast_features (
   CONSTRAINT pos_forecast_features_pk PRIMARY KEY (store_id, product_id, feature_date)
 );
 
+-- COMMAND ----------
+
+-- F15: the catalog search tables, chain-wide (no region). The notebook 07_catalog_vector_index.py fills them; they are created
+-- here so that they can be granted before the first run. The column lists are the notebook's (kept equal by a test), and the
+-- change data feed is what a Delta Sync index needs from its source.
+CREATE TABLE IF NOT EXISTS workspace.retail_demo.dim_product_catalog (
+  product_id STRING,
+  product_name STRING,
+  category STRING,
+  description STRING,
+  search_text STRING
+) TBLPROPERTIES (delta.enableChangeDataFeed = true);
+
+CREATE TABLE IF NOT EXISTS workspace.retail_demo.dim_product_embedding (
+  product_id STRING,
+  search_text STRING,
+  embedding ARRAY<FLOAT>,
+  model STRING,
+  built_at TIMESTAMP
+);
+
 -- One row per build, per verified publish and per verified deploy (read by v_feature_freshness)
 CREATE TABLE IF NOT EXISTS workspace.retail_demo.feature_build_log (
   build_id STRING,
@@ -184,6 +205,33 @@ SELECT assert_true(
   'Rows with a store have no region: is the pipeline owner in retail-hq?'
 );
 
+-- F15 tables are chain-wide and empty until notebook 07_catalog_vector_index.py runs, so empty is fine; a partial build is not
+SELECT assert_true(
+  (SELECT count(*) FROM workspace.retail_demo.dim_product_catalog) = 0
+  OR (
+    -- same count, no duplicate id, and no product on one side only
+    (SELECT count(*) FROM workspace.retail_demo.dim_product_catalog)
+      = (SELECT count(DISTINCT product_id) FROM workspace.retail_demo.dim_product_catalog)
+    AND (
+      SELECT count(*)
+      FROM workspace.retail_demo.dim_product p
+      FULL OUTER JOIN workspace.retail_demo.dim_product_catalog c ON p.product_id = c.product_id
+      WHERE p.product_id IS NULL OR c.product_id IS NULL
+    ) = 0
+  ),
+  'dim_product_catalog does not cover dim_product: rerun notebook 07_catalog_vector_index.py'
+);
+
+SELECT assert_true(
+  (SELECT count(*) FROM workspace.retail_demo.dim_product_embedding) = 0
+  OR (
+    SELECT count(*) FROM workspace.retail_demo.dim_product_embedding e
+    LEFT JOIN workspace.retail_demo.dim_product_catalog c ON e.product_id = c.product_id
+    WHERE c.product_id IS NULL
+  ) = 0,
+  'dim_product_embedding has products that are not in dim_product_catalog: rerun notebook 07_catalog_vector_index.py'
+);
+
 -- COMMAND ----------
 
 GRANT USE CATALOG ON CATALOG workspace TO `account users`;
@@ -290,3 +338,22 @@ GRANT SELECT ON VIEW workspace.retail_demo.v_feature_freshness TO `retail-region
 GRANT SELECT ON VIEW workspace.retail_demo.v_feature_freshness TO `retail-region-noa`;
 GRANT SELECT ON VIEW workspace.retail_demo.v_feature_freshness TO `retail-region-patagonia`;
 GRANT SELECT ON VIEW workspace.retail_demo.v_feature_freshness TO `retail-region-costa`;
+
+-- COMMAND ----------
+
+-- F15: the catalog search tables, chain-wide, to members of a recognised group only
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-hq`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-region-amba`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-region-centro`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-region-cuyo`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-region-noa`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-region-patagonia`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_catalog TO `retail-region-costa`;
+
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-hq`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-region-amba`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-region-centro`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-region-cuyo`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-region-noa`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-region-patagonia`;
+GRANT SELECT ON TABLE workspace.retail_demo.dim_product_embedding TO `retail-region-costa`;

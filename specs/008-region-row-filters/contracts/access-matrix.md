@@ -30,6 +30,7 @@ Nothing else is granted.
 | `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality`, `replenishment_params` | various | chain-wide (FR-013) | none |
 | `feature_build_log`, `feature_publish_log`, `feature_deploy_log` | `05c`, filled by F14 | chain-wide (FR-013) | none |
 | `v_feature_freshness` | view in `05c` (F14) | chain-wide (FR-013) | none |
+| `dim_product_catalog`, `dim_product_embedding` | `05c` creates, filled by `07_catalog_vector_index.py` (F15) | chain-wide (FR-013) | none |
 
 Also: `EXECUTE` is not granted on the functions unless G2 shows that querying needs it.
 

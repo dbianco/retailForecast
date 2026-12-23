@@ -277,11 +277,50 @@ def completeness_db(monthly="('S01', 250.0), ('S04', 100.0)", opportunity_region
     return db
 
 
+def completeness_checks(f15):
+    checks = [s for s in split_notebook_statements(APPLY_ACCESS_SQL) if "assert_true" in s
+              and ("dim_product_catalog" in s or "dim_product_embedding" in s) == f15]
+    assert len(checks) == (2 if f15 else 3)
+    return checks
+
+
 def run_checks(db):
-    checks = [s for s in split_notebook_statements(APPLY_ACCESS_SQL) if "assert_true" in s]
-    assert len(checks) == 3
-    for check in checks:
+    for check in completeness_checks(f15=False):
         db.execute(adapt(check)).fetchall()
+
+
+def catalog_db(catalog=("P1", "P2"), embedded=("P1", "P2")):
+    db = _new_workspace()
+    load_access_functions(db)
+    db.execute("CREATE TABLE dim_product AS SELECT * FROM (VALUES ('P1'), ('P2')) AS t(product_id)")
+    for table, ids in (("dim_product_catalog", catalog), ("dim_product_embedding", embedded)):
+        db.execute(f"CREATE TABLE {table} (product_id VARCHAR)")
+        for product_id in ids:
+            db.execute(f"INSERT INTO {table} VALUES ('{product_id}')")
+    return db
+
+
+def run_f15_checks(db):
+    for check in completeness_checks(f15=True):
+        db.execute(adapt(check)).fetchall()
+
+
+@pytest.mark.parametrize("catalog, embedded", [
+    ((), ()), (("P1", "P2"), ()), (("P1", "P2"), ("P1",)), (("P1", "P2"), ("P1", "P2")),
+])
+def test_catalog_checks_pass_when_empty_or_complete(catalog, embedded):
+    run_f15_checks(catalog_db(catalog, embedded))
+
+
+@pytest.mark.parametrize("catalog, embedded, message", [
+    (("P1",), (), "does not cover"),
+    (("P1", "P9"), (), "does not cover"),  # same count as dim_product, one product swapped for an unrelated one
+    (("P1", "P1"), (), "does not cover"),  # same count, duplicated id
+    (("P1", "P2"), ("P1", "P9"), "not in dim_product_catalog"),
+])
+def test_catalog_checks_fail_on_partial_builds(catalog, embedded, message):
+    with pytest.raises(Exception, match=message):
+        run_f15_checks(catalog_db(catalog, embedded))
 
 
 def test_completeness_checks_pass_on_complete_tables():
@@ -374,7 +413,7 @@ def test_apply_access_holds_only_repeatable_statements():
     allowed = re.compile(r"^(GRANT |SELECT assert_true\(|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER "
                          r"|CREATE TABLE IF NOT EXISTS workspace\.retail_demo\."
                          r"(gold_forecast_approved|pos_forecast_features|feature_build_log|feature_publish_log"
-                         r"|feature_deploy_log) "
+                         r"|feature_deploy_log|dim_product_catalog|dim_product_embedding) "
                          r"|CREATE OR REPLACE VIEW workspace\.retail_demo\.v_feature_freshness )")
     assert not [s for s in split_notebook_statements(APPLY_ACCESS_SQL) if not allowed.match(s)]
 

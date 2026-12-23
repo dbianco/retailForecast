@@ -422,18 +422,18 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 **Scope**
 - Enable a Vector Search endpoint in the workspace; create `dim_product_catalog_index` embedding `product_name || ' ' || category || ' ' || COALESCE(description, '')`.
-- New notebook `src/07_catalog_vector_index.py` creates and syncs the index from `workspace.retail_demo.dim_product`.
+- New notebook `src/07_catalog_vector_index.py` builds the table `dim_product_catalog` from `workspace.retail_demo.dim_product` and creates and syncs the index from it. It is **run by hand** (widget `mode`): no job task, so `retail_daily` never depends on the service.
 - New Streamlit app `apps/catalog_search/` with a search box, a results grid (product, category, score) and a "why?" expander showing the matched fields.
-- If the Vector Search free-tier quota or endpoint provisioning fails, F15 ships an **embedding-only exercise** instead of a Vector Search equivalent: `ai_query` plus an embedding model generates vectors into a new column `dim_product.embedding`, and the Streamlit app does retrieval **in-memory** on a hundred-row set with cosine similarity. This is clearly labelled "a lesson about embeddings, not a Vector Search replacement" — managed index sync, ANN retrieval, filtering, serving endpoint and ACL propagation are all absent from the fallback, and the README says so. Vector Search semantics are kept for a later retry when a full workspace is available.
+- If the Vector Search free-tier quota or endpoint provisioning fails, F15 ships an **embedding-only exercise** instead of a Vector Search equivalent: `ai_query` plus an embedding model generates vectors into a new table `dim_product_embedding` beside the dimension (`dim_product` is a pipeline materialized view, so it cannot take a column), and the Streamlit app does retrieval **in-memory** on a hundred-row set with cosine similarity. This is clearly labelled "a lesson about embeddings, not a Vector Search replacement" — managed index sync, ANN retrieval, filtering, serving endpoint and ACL propagation are all absent from the fallback, and the README says so. Vector Search semantics are kept for a later retry when a full workspace is available.
 
 **Acceptance criteria**
 - Search returns the top 10 products ranked by similarity; sub-second after index warm-up.
-- The local Streamlit UI runs with the F9-style env setup against the workspace.
+- The local Streamlit UI runs with the F9-style env setup against the workspace, and also in an **offline demo mode** (hashing embedder over the sample products, labelled as such, never the answer to a gate).
 - DuckDB tests validate the SQL that picks the embedded columns (the embedding itself is tested in a smoke on the workspace).
 
-**Touches.** New `apps/catalog_search/`, `src/07_catalog_vector_index.py`, `databricks.yml` (Vector Search endpoint + index resources), tests, README.
+**Touches.** New `apps/catalog_search/`, `src/07_catalog_vector_index.py`, `src/07_catalog_documents.sql`, `src/catalog_search_lib.py`, `scripts/f15_smoke_test.py`, `src/05c_apply_access.sql` (the two new tables), tests, README. `databricks.yml` is **not** changed: the endpoint and index are created by the notebook, because no principal-free bundle declaration is known to work on Free Edition and a quota failure must not break the deploy of everything else (F15 planning, 2026-12-23).
 
-**Security notes.** The index inherits F7 row filters automatically for the dimensional read; no per-user secret. The Streamlit app runs as the viewer, same pattern as F9. Note: F7 row-filter propagation through a Vector Search ANN query must be verified by an end-to-end test as a non-admin user (not just as the owner), because index-side ACL semantics can silently differ from table-side row filters.
+**Security notes.** The index is assumed to honour F7 row filters for the dimensional read (unverified until gate V4 has run as a non-admin user; the catalog tables themselves are chain-wide); no per-user secret. The Streamlit app runs as the viewer, same pattern as F9. Note: F7 row-filter propagation through a Vector Search ANN query must be verified by an end-to-end test as a non-admin user (not just as the owner), because index-side ACL semantics can silently differ from table-side row filters.
 
 ---
 
