@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD_FILE = ROOT / "src" / "dashboards" / "retail_sales_demand.lvdash.json"
 QUERY_FILE = ROOT / "src" / "03_dashboard_queries.sql"
-EXPECTED_DATASETS = 11
+EXPECTED_DATASETS = 13
 HEADER = re.compile(r"^-- Dataset (\d+): (\w+)")
 
 

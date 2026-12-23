@@ -1,0 +1,12 @@
+{
+  "sentiment": [
+    ["excited", "positive"],
+    ["delighted", "positive"],
+    ["encantado", "positive"],
+    ["frustrated", "negative"],
+    ["unhappy", "negative"],
+    ["molesto", "negative"]
+  ],
+  "sentiment_default": "neutral",
+  "digest": "Canned digest: review the listed customers this week."
+}

@@ -29,6 +29,7 @@ STOCK_COVER_SQL = ROOT / "src" / "05_stock_cover.sql"
 LOW_COVER_ALERT_SQL = ROOT / "src" / "05b_low_cover_alert.sql"
 ACCESS_SQL = ROOT / "src" / "05_access_control.sql"
 APPLY_ACCESS_SQL = ROOT / "src" / "05c_apply_access.sql"
+CRM_AI_SETUP_SQL = ROOT / "src" / "09_crm_ai_setup.sql"
 DEFAULT_GROUPS = ("retail-hq",)
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "sql"
 VOLUME_PREFIX = "/Volumes/workspace/retail_demo/raw/"
@@ -55,7 +56,10 @@ def _read_files(path: str, fixtures: Path, csv: bool = False) -> str:
     if not glob.glob(str(pattern)):  # a folder with no files yet: an empty table with the declared columns
         return ("(SELECT CAST(NULL AS BIGINT) AS id, CAST(NULL AS VARCHAR) AS model, CAST(NULL AS VARCHAR) AS snapshot_at, "
                 "CAST(NULL AS VARCHAR) AS filename WHERE false)")
-    return f"read_json_auto('{pattern}', filename = true, union_by_name = true)"
+    rows = f"read_json_auto('{pattern}', filename = true, union_by_name = true)"
+    if path.rstrip("/").endswith("/crm_lead"):  # the pipeline declares ``description``, which most fixtures do not carry
+        return f"(SELECT * FROM {rows} UNION ALL BY NAME SELECT CAST(NULL AS VARCHAR) AS description WHERE false)"
+    return rows
 
 
 def _strip_constraints(statement: str) -> str:
@@ -89,6 +93,50 @@ def _translate_spark_functions(sql: str) -> str:
     return _translate_exists(sql)
 
 
+def _call_arguments(sql: str, start: int) -> tuple[list[str], int]:
+    """The top-level arguments of the call whose opening parenthesis ends at ``start``, and the index after it closes."""
+    arguments, depth, quoted, mark = [], 1, False, start
+    for i in range(start, len(sql)):
+        char = sql[i]
+        if char == "'":
+            quoted = not quoted
+        elif not quoted:
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            if depth == 0 or (depth == 1 and char == ","):
+                arguments.append(sql[mark:i].strip())
+                mark = i + 1
+            if depth == 0:
+                return arguments, i + 1
+    raise ValueError("unbalanced parentheses")
+
+
+def _rewrite_calls(sql: str, name: str, rewrite) -> str:
+    """Replace each ``name(...)`` call with ``rewrite(arguments, rest)``, which returns the new text and the rest."""
+    done = ""
+    while match := re.search(rf"\b{name}\(", sql, flags=re.I):
+        arguments, end = _call_arguments(sql, match.end())
+        text, rest = rewrite(arguments, sql[end:])
+        done, sql = done + sql[:match.start()], rest
+        done += _rewrite_calls(text, name, rewrite)
+    return done + sql
+
+
+def _listagg(arguments: list[str], rest: str) -> tuple[str, str]:
+    match = re.match(r"\s*WITHIN GROUP\s*\(", rest, flags=re.I)
+    order, end = _call_arguments(rest, match.end())
+    return f"string_agg({', '.join(arguments)} {', '.join(order)})", rest[end:]
+
+
+def _translate_crm_ai(sql: str) -> str:
+    """The functions of the F16 SQL: ``sha2``, ``listagg``, ``from_utc_timestamp`` and Spark's replace-all regexp."""
+    sql = _rewrite_calls(sql, "sha2", lambda a, rest: (f"sha256({a[0]})", rest))
+    sql = _rewrite_calls(sql, "listagg", _listagg)
+    sql = _rewrite_calls(sql, "from_utc_timestamp", lambda a, rest: (f"(CAST({a[0]} AS TIMESTAMPTZ) AT TIME ZONE {a[1]})", rest))
+    # The rewritten name is restored afterwards, so that the search does not find it again
+    sql = _rewrite_calls(sql, "regexp_replace", lambda a, rest: (f"regexp_replace_all__({', '.join(a)}, 'g')", rest))
+    return sql.replace("regexp_replace_all__(", "regexp_replace(")
+
+
 def adapt(statement: str, fixtures: Path = FIXTURES) -> str:
     s = statement.replace("${catalog}", "workspace").replace("${schema}", "retail_demo")  # bundle variables
     s = re.sub(r"CREATE OR REFRESH (STREAMING TABLE|MATERIALIZED VIEW)", "CREATE TABLE", s)
@@ -105,6 +153,7 @@ def adapt(statement: str, fixtures: Path = FIXTURES) -> str:
     )
     s = re.sub(r"FROM STREAM\((\w+)\)", r"FROM \1", s)
     s = s.replace("current_timestamp()", "current_timestamp")
+    s = _translate_crm_ai(s)
     s = s.replace("_metadata.file_path", "filename")
     s = re.sub(r"try_element_at\(([\w.]+),\s*1\)", r"\1[1]", s)
     s = s.replace("explode(", "unnest(")
@@ -193,6 +242,15 @@ def build_stock_cover_db(
     return con
 
 
+# --- AI on CRM notes (F16) ---
+
+def load_crm_ai(con: duckdb.DuckDBPyConnection) -> None:
+    """Run ``09_crm_ai_setup.sql`` on a pipeline database. DuckDB has no row filters, so those statements are skipped."""
+    for statement in split_notebook_statements(CRM_AI_SETUP_SQL):
+        if not statement.startswith("ALTER TABLE"):
+            con.execute(adapt(statement).replace("workspace.retail_demo.", ""))
+
+
 # --- Access control (F7) ---
 
 def set_groups(con: duckdb.DuckDBPyConnection, groups) -> None:
@@ -228,7 +286,7 @@ def access_rules() -> tuple[dict, dict]:
                 filters[view.group(1)] = (row_filter.group(1).split(".")[-1], row_filter.group(2))
             for column, function in re.findall(r"(\w+)\s+[\w<>]+\s+MASK\s+([\w.${}]+)", statement):
                 masks.setdefault(view.group(1), {})[column] = function.split(".")[-1]
-    for statement in split_notebook_statements(APPLY_ACCESS_SQL):
+    for statement in split_notebook_statements(APPLY_ACCESS_SQL) + split_notebook_statements(CRM_AI_SETUP_SQL):
         match = re.match(r"ALTER TABLE\s+([\w.]+)\s+SET ROW FILTER\s+([\w.]+)\s+ON\s*\(\s*(\w+)\s*\)", statement)
         if match:
             table, function, column = match.groups()

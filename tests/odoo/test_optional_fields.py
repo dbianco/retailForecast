@@ -60,3 +60,18 @@ def test_changed_start_date_is_picked_up_by_the_next_run(make_client, tmp_path):
     assert run(client, out, None, state, uploader=FakeUploader()) == 0
     assert first == ["2026-02-01"]
     assert [r[DATE_FIELD] for r in written_rows(out)] == ["2026-03-15"]
+
+
+def test_description_is_requested_when_fields_get_lists_it(make_client, tmp_path):
+    data = [dict(lead(1, "2026-01-01 10:00:00"), description="<p>Keen to start</p>"),
+            dict(lead(2, "2026-01-01 10:00:01"), description=False)]
+    _, _, session, _, out = extract(make_client, tmp_path, {"partner_id": "many2one", "description": "html"}, data)
+    assert all("description" in f for f in requested_fields(session))
+    assert [r["description"] for r in written_rows(out)] == ["<p>Keen to start</p>", None]
+
+
+def test_extract_works_without_a_description_field(make_client, tmp_path):
+    data = [{"id": 1, "name": "L1", "write_date": "2026-01-01 10:00:00", "partner_id": False}]
+    _, _, session, _, out = extract(make_client, tmp_path, {"partner_id": "many2one"}, data)
+    assert all("description" not in f for f in requested_fields(session))
+    assert len(written_rows(out)) == 1

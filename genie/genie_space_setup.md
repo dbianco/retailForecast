@@ -59,6 +59,9 @@ You answer questions about a fictional retail chain with 12 stores in Argentina.
   counts cover the whole chain.
 ```
 
+The F16 views (`gold_opportunity_sentiment`, `gold_weekly_at_risk_digest`) and `crm_ai_run_log` are **not** added to the
+space: they hold AI output for the dashboard, not figures to ask questions about.
+
 ## Sharing and region-based access
 
 Set this up after the row filters and grants are in place (job task `apply_access`; see the README, "Access control"). Genie
