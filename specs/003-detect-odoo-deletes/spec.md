@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Draft
+**Status**: Completed (2026-12-18), workspace gates pending
 
 **Input**: User description: "F3. Detect records deleted in Odoo. The extract captures changes through the last-modified date, so archived records arrive but records deleted in Odoo do not. Deleted opportunities stay in the lakehouse forever. As a sales manager, I want opportunities deleted in Odoo to disappear from the dashboard, so that pipeline figures match what I see in the CRM. Add a lightweight reconciliation run (weekly) that snapshots the ids currently present in Odoo (archived included), drops records missing from the latest snapshot from the opportunity and customer data, and keeps them in an audit table with the detection date."
 

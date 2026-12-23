@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft
+**Status**: Completed (2026-12-22), workspace gates pending
 
 **Input**: User description: "F11. Canonical event SPI + Spring Boot POS adapter publishing to Kafka" (full text: `docs/plan.md`, section F11).
 

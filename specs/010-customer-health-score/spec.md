@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-21
 
-**Status**: Draft
+**Status**: Completed (2026-12-22), workspace gates pending
 
 **Input**: User description: "F10. Customer health score written back to Odoo. Insight flows only one way, from Odoo into Databricks; sales teams work in Odoo and would benefit from seeing a lakehouse-computed signal there. As a B2B salesperson, I want each customer's health score visible in Odoo, so that I can prioritize accounts at risk without opening another tool. Scope: a score per business customer in a new gold table (won value in the last 90 days, open pipeline, win rate trend, days since the last won deal), starting with a transparent rule-based score, a model being out of scope; a write-back job using the JSON-2 API that updates a contact tag (`Health: high`, `medium`, `low`) on each company, using standard Odoo fields so no custom module is needed; only changed scores are written, and each run logs updated, unchanged and failed records. Acceptance: after the job runs, every company with opportunities has exactly one health tag in Odoo, matching the gold table; a second run with no data changes makes no write calls; the write-back uses a dedicated Odoo user and API key with only the rights it needs. Touches: new `odoo/odoo_writeback.py`, `src/pipeline/crm_pipeline.sql` (score table), `databricks.yml` (job task), README. Security: writes go to a production-like system, so add a `--dry-run` flag and test against a separate Odoo database first."
 

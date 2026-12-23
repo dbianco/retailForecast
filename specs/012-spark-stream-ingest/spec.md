@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft
+**Status**: Completed (2026-12-22), workspace gates pending
 
 **Input**: User description: "F12. Spark Structured Streaming ingest from Kafka to bronze Delta" (full text: `docs/plan.md`, section F12). Where "Decisions and planning constraints" differs from it, the decisions win.
 

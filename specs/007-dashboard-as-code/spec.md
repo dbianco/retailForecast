@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-21
 
-**Status**: Draft
+**Status**: Completed (2026-12-21), workspace gates pending
 
 **Input**: User description: "F8. Dashboard as code, deployed with the bundle. The dashboard is built by hand from the dashboard queries file, so every environment can end up slightly different and changes are not reviewed. As a BI developer, I want the dashboard definition in Git and deployed with the bundle, so that dashboard changes go through review like code. Scope: build the dashboard once and export its definition into a dashboards folder; add it as a dashboard resource of the bundle, with catalog and schema as variables; document the edit loop (change in the UI, export, commit, review, deploy). Acceptance: deploying to a fresh workspace creates the dashboard with all its datasets and it renders once the pipeline and forecast have run; changing a dataset query in the file and redeploying updates the published dashboard; the F1 CI validates the bundle including the dashboard."
 

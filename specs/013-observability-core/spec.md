@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft
+**Status**: Completed (2026-12-22), workspace gates pending
 
 **Input**: User description: "F13. Observability core: Prometheus + Grafana + Alertmanager + one alert" (full text: `docs/plan.md`, section F13).
 

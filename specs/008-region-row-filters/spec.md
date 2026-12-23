@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-21
 
-**Status**: Draft
+**Status**: Completed (2026-12-23), workspace gates pending
 
 **Input**: User description: "F7. Region-based access with Unity Catalog row filters. Today anyone with access to the schema sees every region's sales and every B2B account; a real rollout needs regional managers to see only their area. As a regional manager, I want to see only my region's stores and B2B accounts, so that sensitive figures stay within each region. Scope: groups per region (for example `retail-region-centro`) plus a `retail-hq` group that sees everything; a SQL function used as a row filter on `gold_daily_sales`, `gold_crm_opportunities` and `gold_store_b2b_monthly`, based on group membership; a column mask on customer email in `dim_crm_customer` for non-HQ users; verify that the dashboard, the metric view and Genie respect the filters. Acceptance: a user in the Centro group gets only Centro rows from all three tables, from SQL, the dashboard and Genie; HQ users see all regions; users in no group see no rows; filters are defined in a versioned SQL file and applied by the setup, not by hand. Touches: new `src/05_access_control.sql`, README, Genie instructions. Security: test with real non-admin users, because admins may bypass filters."
 
