@@ -163,3 +163,14 @@ jobs:
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      # The serving bundle (F14). The principals are placeholders for validation only: never deployed.
+      - name: Validate serving bundle
+        if: env.CAN_USE_SECRETS == 'true'
+        run: >-
+          databricks bundle validate
+          --var publisher_service_principal=00000000-0000-0000-0000-000000000000
+          --var scoring_service_principal=00000000-0000-0000-0000-000000000000
+        working-directory: serving
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}

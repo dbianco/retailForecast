@@ -2,7 +2,8 @@
 # One `bundle run retail_daily` takes a fresh workspace end-to-end: schema +
 # volume (`setup_schema`), access functions (`access_functions`), synthetic CSVs (`seed_data`), Lakeflow pipeline
 # (`refresh_pipeline`), the demand forecast (`demand_forecast`), the stock cover views (`stock_cover`), the metric view
-# (`metric_view`) and the row filters and grants (`apply_access`). Everything here can also be created by hand in the UI
+# (`metric_view`), the row filters and grants (`apply_access`), the serving feature table (`build_feature_table`) and, when
+# the separate serving/ bundle is deployed, the refresh of the forecast endpoint (`refresh_serving`, F14). Everything here can also be created by hand in the UI
 # (see README's "How to run it").
 #
 # Region-based access needs the groups retail-hq and retail-region-* to exist before deploying, and the identity that
@@ -152,6 +153,25 @@ resources:
             - task_key: metric_view
           notebook_task:
             notebook_path: ./src/05c_apply_access.sql
+        # F14: the model inputs of the last 28 days of sales and the next 28, into the table that 05c created
+        - task_key: build_feature_table
+          depends_on:
+            - task_key: apply_access
+          notebook_task:
+            notebook_path: ./src/08_build_feature_table.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+        # F14: starts the publish and deploy job of serving/ and waits for it; does nothing when serving/ is not deployed
+        - task_key: refresh_serving
+          depends_on:
+            - task_key: build_feature_table
+          timeout_seconds: 3600
+          notebook_task:
+            notebook_path: ./src/08c_trigger_serving_refresh.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
 
 targets:
   dev:

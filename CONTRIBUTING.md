@@ -19,10 +19,13 @@ sqlfluff lint src                     # SQL lint (Databricks dialect)
 pytest                                # tests, about 10 seconds (includes the DuckDB SQL tests)
 databricks bundle validate            # needs `databricks auth login`
 (cd stream && databricks bundle validate --var stream_service_principal=00000000-0000-0000-0000-000000000000)
+(cd serving && databricks bundle validate --var publisher_service_principal=00000000-0000-0000-0000-000000000000 \
+  --var scoring_service_principal=00000000-0000-0000-0000-000000000000)
 ```
 
-There are two bundles: the daily demo (`databricks.yml`) and the stream ingest (`stream/databricks.yml`, F12).
-`bundle-validate` checks both; the all-zero principal is a placeholder for validation and is never deployed.
+There are three bundles: the daily demo (`databricks.yml`), the stream ingest (`stream/databricks.yml`, F12) and the
+forecast serving jobs (`serving/databricks.yml`, F14). `bundle-validate` checks all three; the all-zero principals are
+placeholders for validation and are never deployed.
 
 The stream ingest's decoder, settings, lag and SQL tests (`tests/test_stream_*.py`) run with the rest; CI installs no
 Spark. Its integration test (Spark, Docker Kafka and Schema Registry) is skipped unless `STREAM_IT=1`; run it by hand

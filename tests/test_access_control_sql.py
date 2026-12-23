@@ -28,6 +28,8 @@ from sql_harness import (
     split_statements,
 )
 
+from forecast_lib import FEATURES
+
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "specs" / "008-region-row-filters" / "contracts" / "access-matrix.md"
 METRIC_VIEW_SQL = ROOT / "src" / "02_metric_view.sql"
@@ -44,7 +46,11 @@ PIPELINE_TABLES = [
 ANY_REGION_TABLES = ["dim_crm_customer", "gold_customer_health"]
 NOTEBOOK_TABLES = [
     "gold_demand_forecast", "gold_demand_forecast_history", "forecast_accuracy", "gold_b2b_known_units", "gold_forecast_approved",
+    "pos_forecast_features",
 ]
+# Chain-wide logs of F14: created by 05c so that they can be granted before the first publish or deploy
+F14_LOGS = ["feature_build_log", "feature_publish_log", "feature_deploy_log"]
+GROUP_RESTRICTIONS = ("chain-wide", "region filter, seven groups only")
 FILTERED_TABLES = PIPELINE_TABLES + NOTEBOOK_TABLES
 
 
@@ -233,7 +239,7 @@ def grants():
 def test_select_is_granted_on_exactly_the_contract_objects_to_the_right_principals():
     expected = set()
     for name, restriction, _ in contract_rows():
-        principals = GROUPS if restriction.startswith("chain-wide") else ["account users"]
+        principals = GROUPS if restriction.startswith(GROUP_RESTRICTIONS) else ["account users"]
         expected |= {(f"workspace.retail_demo.{name}", principal) for principal in principals}
     selects = [(obj, principal) for privilege, _, obj, principal in grants() if privilege == "SELECT"]
     assert len(selects) == len(set(selects)) == len(expected)
@@ -324,11 +330,33 @@ def test_job_order():
         "stock_cover": {"demand_forecast"},
         "metric_view": {"refresh_pipeline"},
         "apply_access": {"stock_cover", "metric_view"},
+        "build_feature_table": {"apply_access"},
+        "refresh_serving": {"build_feature_table"},
     }
     paths = {key: t["notebook_task"]["notebook_path"] for key, t in tasks.items() if "notebook_task" in t}
     assert paths["access_functions"] == "./src/05_access_control.sql"
     assert paths["metric_view"] == "./src/02_metric_view.sql"
     assert paths["apply_access"] == "./src/05c_apply_access.sql"
+    assert paths["build_feature_table"] == "./src/08_build_feature_table.py"
+    assert paths["refresh_serving"] == "./src/08c_trigger_serving_refresh.py"
+    assert tasks["refresh_serving"]["timeout_seconds"] == 3600
+
+
+def test_the_main_bundle_names_no_service_principal_and_no_lakebase_object():
+    """F14: a default deploy on a fresh workspace must not depend on an identity or a project that may not exist."""
+    def keys(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                yield key
+                yield from keys(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from keys(value)
+
+    definition = bundle()
+    assert not set(keys(definition)) & {"run_as", "service_principal_name", "database_instances", "postgres_projects",
+                                        "database_catalogs", "synced_database_tables"}
+    assert not [name for name in definition["variables"] if "principal" in name or "lakebase" in name]
 
 
 def test_dashboard_runs_as_the_viewer_and_is_readable_by_the_seven_groups():
@@ -344,7 +372,10 @@ def test_functions_can_be_recreated():
 
 def test_apply_access_holds_only_repeatable_statements():
     allowed = re.compile(r"^(GRANT |SELECT assert_true\(|ALTER TABLE workspace\.retail_demo\.\w+\s+SET ROW FILTER "
-                         r"|CREATE TABLE IF NOT EXISTS workspace\.retail_demo\.gold_forecast_approved )")
+                         r"|CREATE TABLE IF NOT EXISTS workspace\.retail_demo\."
+                         r"(gold_forecast_approved|pos_forecast_features|feature_build_log|feature_publish_log"
+                         r"|feature_deploy_log) "
+                         r"|CREATE OR REPLACE VIEW workspace\.retail_demo\.v_feature_freshness )")
     assert not [s for s in split_notebook_statements(APPLY_ACCESS_SQL) if not allowed.match(s)]
 
 
@@ -363,7 +394,51 @@ def test_each_filtered_object_declares_its_filter_where_the_contract_says():
         if applied_in in files:
             assert any(declares(path, name) for path in files[applied_in]), f"{name}: no filter in {applied_in}"
             checked += 1
-    assert checked == 13
+    assert checked == 14
+
+
+# ---- F14: forecast features ----
+
+FEATURE_TYPES = {
+    **{c: "STRING" for c in ("store_id", "product_id", "feature_date", "category", "region", "store_format", "build_id")},
+    **{c: "DOUBLE" for c in ("lag_28", "lag_35", "lag_42", "lag_49", "lag_364", "mean_28_lag28", "mean_7_lag28",
+                             "discount_pct")},
+    **{c: "BIGINT" for c in ("dow", "month", "day_of_year", "is_holiday", "is_xmas_peak")},
+    "last_sales_date": "DATE",
+}
+NOT_NULL = {"store_id", "product_id", "feature_date"}
+
+
+def created_columns(table):
+    statement = next(s for s in split_notebook_statements(APPLY_ACCESS_SQL)
+                     if s.startswith(f"CREATE TABLE IF NOT EXISTS workspace.retail_demo.{table} "))
+    body = statement[statement.index("(") + 1:statement.rindex(")")]
+    columns = [line.strip().rstrip(",") for line in body.splitlines() if line.strip()]
+    return {c.split()[0]: c.split(None, 1)[1] for c in columns if not c.startswith("CONSTRAINT")}
+
+
+def test_feature_table_columns_are_the_model_features_and_the_build_columns():
+    columns = created_columns("pos_forecast_features")
+    assert set(columns) == set(FEATURES) | {"feature_date", "last_sales_date", "build_id"}
+    assert {name: kind.split()[0] for name, kind in columns.items()} == FEATURE_TYPES
+    assert {name for name, kind in columns.items() if kind.endswith("NOT NULL")} == NOT_NULL
+
+
+def test_feature_table_has_the_primary_key_the_publish_needs():
+    text = APPLY_ACCESS_SQL.read_text()
+    assert re.search(r"PRIMARY KEY \(store_id, product_id, feature_date\)", text)
+    assert "TIMESERIES" not in text
+
+
+@pytest.mark.parametrize("table, expected", [
+    ("feature_build_log", ["build_id", "last_sales_date", "row_count", "built_at"]),
+    ("feature_publish_log", ["build_id", "last_sales_date", "first_feature_date", "last_feature_date", "row_count",
+                             "published_at"]),
+    ("feature_deploy_log", ["build_id", "action", "model_version", "point_version", "p10_version", "p90_version",
+                            "first_date", "last_date", "code_hash", "deployed_at"]),
+])
+def test_feature_log_columns(table, expected):
+    assert list(created_columns(table)) == expected
 
 
 def test_v_sales_comparison_all_has_no_grants():
