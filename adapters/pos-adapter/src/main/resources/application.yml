@@ -38,3 +38,7 @@ adapter:
   metrics-port: "${ADAPTER_METRICS_PORT:}"
   metrics-address: "${ADAPTER_METRICS_ADDRESS:}"
   metrics-linger-seconds: "${ADAPTER_METRICS_LINGER_SECONDS:}"
+  enrich-forecast: "${ADAPTER_ENRICH_FORECAST:}"
+  topic-forecast: "${KAFKA_TOPIC_FORECAST:}"
+  forecast-endpoint-url: "${FORECAST_ENDPOINT_URL:}"
+  forecast-endpoint-token: "${FORECAST_ENDPOINT_TOKEN:}"

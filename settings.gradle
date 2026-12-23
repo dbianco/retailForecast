@@ -2,3 +2,6 @@ rootProject.name = 'retail-forecast'
 
 include ':pos-adapter'
 project(':pos-adapter').projectDir = file('adapters/pos-adapter')
+
+include ':pos-adapter:forecast-client'
+project(':pos-adapter:forecast-client').projectDir = file('adapters/pos-adapter/forecast-client')

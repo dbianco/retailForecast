@@ -43,7 +43,7 @@ The intent is a learning lab: a new team member clones `main` on their first day
 
 | # | Feature | Area | Size | Depends on |
 | --- | --- | --- | --- | --- |
-| F13b | Observability extensions: Loki (logs) + Tempo (traces) + Pushgateway + Datadog sink | Observability | M | F13 |
+| F13b | Observability extensions: Loki (logs) + Tempo (traces) + Datadog sink | Observability | M | F13 |
 | F14b | Spring Boot forecast-client + enriched event `retail.sales.forecast.v1` + Streamlit demo | ML Serving | M | F11, F14 |
 
 Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
@@ -382,12 +382,12 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 ## F13. Observability core: Prometheus + Grafana + Alertmanager + one alert
 
-**Why.** The client's observability pillar is Datadog + PagerDuty, but the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability properly, and shipping the full local-stack mirror (logs via Loki, traces via Tempo, custom exporters, opt-in Datadog sink) in one PR is a known scope-sprawl hazard. F13 ships the **core** only — one metric path, one dashboard, one alert — so a tutorial engineer gets observability working on day one. Logs, traces, Datadog mirror and Pushgateway live in **F13b** (optional, after the tutorial).
+**Why.** The client's observability pillar is Datadog + PagerDuty, but the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability properly, and shipping the full local-stack mirror (logs via Loki, traces via Tempo, custom exporters, opt-in Datadog sink) in one PR is a known scope-sprawl hazard. F13 ships the **core** only — one metric path, one dashboard, one alert — so a tutorial engineer gets observability working on day one. Logs, traces and the Datadog mirror live in **F13b** (optional, after the tutorial).
 
 **User story.** As an on-call engineer, I run `docker compose -f observability/local/compose.yml up -d` and open Grafana on `http://localhost:3000` to see the F11 adapter publish rate and the F12 streaming lag. Stopping the F12 consumer fires the "stream lag over 5 minutes" alert through Alertmanager, received by a committed mock webhook receiver.
 
 **Scope**
-- `observability/local/` with `compose.yml` running **Prometheus + Grafana + Alertmanager + a mock webhook receiver only**. Loki, Tempo, Pushgateway and Datadog are explicitly out of scope and tracked as F13b.
+- `observability/local/` with `compose.yml` running **Prometheus + Grafana + Alertmanager + a mock webhook receiver only**. Loki, Tempo and Datadog are explicitly out of scope and tracked as F13b.
 - Spring Boot adapter exposes `/actuator/prometheus` via Micrometer; a committed `prometheus.yml` scrapes it directly (no Pushgateway).
 - One committed Grafana dashboard JSON `observability/local/dashboards/retail-core.json` with two panels: adapter publish rate (counter per minute) and **consumer offset age**, `now()` minus the broker timestamp of the newest record F12 has stored (`newest_record_age_seconds` of F12's lag object). It grows while the consumer is stopped, so a finite F11 backfill is enough to drive it. It also grows when nothing is published; `records_waiting` tells the two apart.
 - A small Python sidecar under `observability/local/exporters/` gets offset age and records waiting from F12's lag function (`src/stream_lag_lib.py`; not the consumer group API, because Spark does not commit offsets there) and the reconciliation health signal from `v_stream_reconciliation_health` (a chain-wide aggregate of the F12 comparison, without store, product or region) through the SQL warehouse (secondary signal; locally it is absent without a workspace), and exposes `/metrics` for Prometheus.
@@ -515,6 +515,19 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 ---
 
 ## F13b. Observability extensions (optional)
+
+**As implemented** (`specs/019-observability-extensions/`; where this differs from the text below, this wins):
+
+- Grafana Alloy reads a log file instead of a Promtail sidecar (end of life). Services are in an override file,
+  `compose.yml` is unchanged, and the panels are a second dashboard that exists only with `local`.
+- The agents export two spans that the adapter creates; their automatic instrumentation is off.
+- Accepted departure 1: the hosted path also runs a Datadog Agent on the laptop; `dd-java-agent.jar` alone ships neither
+  the logs as masked nor the counters.
+- Accepted departure 2: a small publisher sends the stream lag from the laptop, so the local demo can drive the monitor.
+- `make datadog-apply` is a Python script and also needs `DD_APP_KEY` and `DD_SITE`.
+- The export is `src/11_metrics_export.py` in its own paused job, not a task after F12.
+- The masking follows the Odoo logger's rule in separate Java code. Pushgateway is dropped.
+- Datadog, the workspace export and Confluent Cloud are NOT RUN.
 
 **Why.** F13 shipped the core — Prometheus, Grafana, Alertmanager, one alert — intentionally narrow so the day-one walker does not drown. Real-stack observability also wants logs, traces and (for teams that have the plan) a view in Datadog. F13b splits cleanly into two independent sub-paths so neither depends on the other: **(F13b-local)** adds Loki + Tempo to the local stack so logs and traces are visible on a laptop, and **(F13b-dd)** instruments the adapter and the Databricks jobs with Datadog's own agents, shipping metrics + logs + APM straight to Datadog without going through the local Prometheus bridge. The two paths are chosen by env flag, not stacked.
 

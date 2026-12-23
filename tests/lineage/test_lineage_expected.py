@@ -57,6 +57,7 @@ ONLY_READS = {
     "src/09_crm_ai_setup.sql",
     "src/10_lineage_walkthrough.sql",
     "src/dashboards/retail_sales_demand.lvdash.json",
+    "src/11_metrics_export.py",
     "src/stream_lag_lib.py",
     "src/stream_reconcile_lib.py",
     "src/stream_reconcile_local.py",

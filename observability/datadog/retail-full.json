@@ -1,0 +1,253 @@
+{
+  "title": "Retail stream (F13b)",
+  "description": "The adapter and the local stream, sent by the hosted extension of this repository (managed_by:retail-f13b).",
+  "layout_type": "ordered",
+  "reflow_type": "fixed",
+  "widgets": [
+    {
+      "definition": {
+        "title": "Published per minute (empty for short runs)",
+        "type": "timeseries",
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "display_type": "bars",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "published",
+                "query": "max:retail.adapter.events.published{*}.rollup(max, 60)"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "monotonic_diff(published)"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 6,
+        "height": 4
+      }
+    },
+    {
+      "definition": {
+        "title": "Published total",
+        "type": "query_value",
+        "precision": 0,
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "total",
+                "query": "max:retail.adapter.events.published{*}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "total"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 6,
+        "y": 0,
+        "width": 3,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "title": "Failed total",
+        "type": "query_value",
+        "precision": 0,
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "total",
+                "query": "max:retail.adapter.events.failed{*}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "total"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 9,
+        "y": 0,
+        "width": 3,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "type": "note",
+        "content": "The chart to the left is the change of the running total between one-minute buckets, not a measured rate. The total restarts at 0 with each adapter run: a run shorter than a minute shows no bar, a repeated identical run can show 0 or nothing, and the first minute of a run is never counted. Read the totals above for what a run sent."
+      },
+      "layout": {
+        "x": 6,
+        "y": 2,
+        "width": 6,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "title": "Stream offset age (seconds)",
+        "type": "timeseries",
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "display_type": "line",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "age",
+                "query": "max:retail.stream.offset_age_seconds{source:local}.fill(null)"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "age"
+              }
+            ]
+          }
+        ],
+        "markers": [
+          {
+            "value": "y = 300",
+            "display_type": "error dashed",
+            "label": "alert threshold 300 s"
+          }
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 4,
+        "width": 6,
+        "height": 4
+      }
+    },
+    {
+      "definition": {
+        "title": "Records waiting",
+        "type": "timeseries",
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "display_type": "line",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "waiting",
+                "query": "max:retail.stream.records_waiting{source:local}.fill(null)"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "waiting"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 6,
+        "y": 4,
+        "width": 6,
+        "height": 4
+      }
+    },
+    {
+      "definition": {
+        "title": "Adapter log stream",
+        "type": "list_stream",
+        "requests": [
+          {
+            "response_format": "event_list",
+            "query": {
+              "data_source": "logs_stream",
+              "query_string": "service:pos-adapter"
+            },
+            "columns": [
+              {
+                "field": "status_line",
+                "width": "auto"
+              },
+              {
+                "field": "timestamp",
+                "width": "auto"
+              },
+              {
+                "field": "content",
+                "width": "full"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 8,
+        "width": 12,
+        "height": 4
+      }
+    },
+    {
+      "definition": {
+        "title": "Publish traces",
+        "type": "list_stream",
+        "requests": [
+          {
+            "response_format": "event_list",
+            "query": {
+              "data_source": "trace_stream",
+              "query_string": "service:pos-adapter"
+            },
+            "columns": [
+              {
+                "field": "status_line",
+                "width": "auto"
+              },
+              {
+                "field": "timestamp",
+                "width": "auto"
+              },
+              {
+                "field": "service",
+                "width": "auto"
+              },
+              {
+                "field": "resource_name",
+                "width": "full"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 12,
+        "width": 12,
+        "height": 4
+      }
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.confluent.kafka.serializers.KafkaAvroDeserializer;
+import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.KafkaException;
@@ -16,7 +17,8 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 
 /**
  * Prints events of the LOCAL broker with the decimals as numbers, which the console consumer cannot do. It reads
- * without a consumer group, so it leaves nothing behind. Argument: how many events to print (default 10).
+ * without a consumer group, so it leaves nothing behind. Arguments: how many events to print (default 10) and the
+ * topic (default the sales topic). With a topic, the fields are those of each record's own schema.
  */
 public final class PrintEvents {
 
@@ -29,7 +31,8 @@ public final class PrintEvents {
     public static void main(String[] args) {
         int max = args.length > 0 ? Integer.parseInt(args[0]) : 10;
         String servers = env("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
-        String topic = env("KAFKA_TOPIC_SALES", "retail.sales.line.v1");
+        boolean otherTopic = args.length > 1;
+        String topic = otherTopic ? args[1] : env("KAFKA_TOPIC_SALES", "retail.sales.line.v1");
         if (!Arrays.stream(servers.split(","))
                 .allMatch(s -> Set.of("localhost", "127.0.0.1").contains(s.replaceFirst(":\\d+$", "")))) {
             System.err.println("printEvents reads the local stack only; KAFKA_BOOTSTRAP_SERVERS is " + servers);
@@ -54,7 +57,10 @@ public final class PrintEvents {
                         break;
                     }
                     var line = new StringBuilder();
-                    for (String field : FIELDS) {
+                    var fields = otherTopic
+                            ? record.value().getSchema().getFields().stream().map(Schema.Field::name).toList()
+                            : FIELDS;
+                    for (String field : fields) {
                         line.append(field).append('=').append(record.value().get(field)).append(' ');
                     }
                     System.out.println(line.toString().strip());

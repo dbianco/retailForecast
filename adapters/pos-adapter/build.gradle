@@ -15,14 +15,18 @@ repositories {
 }
 
 dependencies {
+    implementation project(':pos-adapter:forecast-client')
     implementation 'org.springframework.boot:spring-boot-starter'
     // The version comes from the Spring Boot BOM, not from the Confluent build the serializer declares.
     implementation 'org.apache.kafka:kafka-clients'
     implementation 'io.confluent:kafka-avro-serializer:7.9.9'
     // Text format of the metrics endpoint (F13); version from the Spring Boot BOM.
     implementation 'io.micrometer:micrometer-registry-prometheus'
+    // The adapter's own spans (F13b); no-ops unless bootRun attaches a Java agent. Version from the Spring Boot BOM.
+    implementation 'io.opentelemetry:opentelemetry-api'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -31,13 +35,16 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-def contract = rootProject.file('contracts/events/retail.sales.line.v1.avsc')
+def contracts = ['retail.sales.line.v1.avsc', 'retail.sales.forecast.v1.avsc']
+        .collect { rootProject.file("contracts/events/$it") }
 
 tasks.named('processResources') {
-    from(contract) { into 'contracts' }
+    from(contracts) { into 'contracts' }
 }
 
 tasks.named('test', Test) {
+    // A nested module's tests do not run with this task unless it says so.
+    dependsOn ':pos-adapter:forecast-client:test'
     useJUnitPlatform()
     workingDir = rootDir
     inputs.dir(rootProject.file('contracts'))
@@ -56,8 +63,96 @@ tasks.named('test', Test) {
     }
 }
 
+// F13b: the two Java agents, fetched only when an extension selects one and checked against a pinned SHA-256.
+def telemetryAgents = [
+    local  : [notation: 'io.opentelemetry.javaagent:opentelemetry-javaagent:2.34.0',
+              file: 'opentelemetry-javaagent-2.34.0.jar',
+              sha256: 'da44154cea128257779c8a782b9651fd7c0c6aa177cd3810f9a867ac8509555d'],
+    datadog: [notation: 'com.datadoghq:dd-java-agent:1.70.0',
+              file: 'dd-java-agent-1.70.0.jar',
+              sha256: 'b9d5b62b74fc9cbbd9234fb9a1d1d6d7dade209349794d267d74d865a0774bb3'],
+]
+
+def telemetryExtension = providers.environmentVariable('OBSERVABILITY_EXT').orElse('').get().trim()
+def telemetryAgent = telemetryAgents[telemetryExtension]
+def telemetryJar = telemetryAgent == null ? null : layout.buildDirectory.file("agents/${telemetryAgent.file}").get().asFile
+
+if (telemetryAgent != null) {
+    def resolved = configurations.detachedConfiguration(dependencies.create(telemetryAgent.notation))
+    resolved.transitive = false
+    tasks.register('telemetryAgent') {
+        doLast {
+            def source = resolved.singleFile
+            def actual = java.security.MessageDigest.getInstance('SHA-256').digest(source.bytes).encodeHex().toString()
+            if (actual != telemetryAgent.sha256) {
+                throw new GradleException(
+                        "${telemetryAgent.file}: wrong SHA-256, expected ${telemetryAgent.sha256}, got ${actual}")
+            }
+            telemetryJar.parentFile.mkdirs()
+            telemetryJar.bytes = source.bytes
+        }
+    }
+}
+
 tasks.named('bootRun') {
     workingDir = rootDir
+    // With an extension on: a masked log file for the collector and a Java agent. In 'none' nothing is set or fetched.
+    def extension = telemetryExtension
+    if (!(extension in ['', 'none'] + telemetryAgents.keySet())) {
+        throw new GradleException('OBSERVABILITY_EXT must be one of none, local, datadog')
+    }
+    if (telemetryAgent != null) {
+        dependsOn 'telemetryAgent'
+        jvmArgs "-javaagent:${telemetryJar}", '-Dadapter.telemetry=true'
+        environment 'LOGGING_FILE_NAME', 'tmp/observability/logs/adapter.log'
+        environment 'LOGGING_STRUCTURED_FORMAT_FILE', 'logstash'
+        environment 'LOGGING_STRUCTURED_JSON_CUSTOMIZER', 'com.retailforecast.pos.LogRedaction'
+        def port = { String name, String fallback ->
+            def value = providers.environmentVariable(name).orElse('').get().trim() ?: fallback
+            // It goes into a URL: anything but digits could name another host.
+            if (!(value ==~ /[0-9]+/)) {
+                throw new GradleException("${name} must be a port number")
+            }
+            value
+        }
+        if (extension == 'local') {
+            // No OTEL_ variable of the shell reaches the agent: a trace endpoint, headers or a configuration file
+            // there would replace the settings below and could send spans off the machine.
+            environment.keySet().removeIf { it.startsWith('OTEL_') }
+            def tempo = "http://127.0.0.1:${port('TEMPO_OTLP_PORT', '4318')}"
+            // Traces only, and only the spans the adapter creates: no automatic instrumentation, no headers.
+            systemProperties([
+                'otel.instrumentation.common.default-enabled'   : 'false',
+                'otel.instrumentation.opentelemetry-api.enabled': 'true',
+                'otel.traces.exporter'                          : 'otlp',
+                'otel.metrics.exporter'                         : 'none',
+                'otel.logs.exporter'                            : 'none',
+                'otel.propagators'                              : 'none',
+                'otel.service.name'                             : 'pos-adapter',
+                'otel.resource.disabled.keys'                   : 'process.command_args,process.command_line',
+                'otel.bsp.schedule.delay'                       : '500',
+                'otel.traces.sampler'                           : 'always_on',
+                'otel.exporter.otlp.protocol'                   : 'http/protobuf',
+                'otel.exporter.otlp.endpoint'                   : tempo.toString(),
+                // The signal's own settings win over the two general ones; a signal endpoint is used as written.
+                'otel.exporter.otlp.traces.protocol'            : 'http/protobuf',
+                'otel.exporter.otlp.traces.endpoint'            : "${tempo}/v1/traces".toString(),
+            ])
+        } else {
+            // The agent on this machine only; a DD_TRACE_AGENT_URL of the shell is replaced.
+            environment([
+                DD_TRACE_AGENT_URL                  : "http://127.0.0.1:${port('DD_APM_PORT', '8126')}",
+                DD_SERVICE                          : 'pos-adapter',
+                DD_TRACE_SAMPLE_RATE                : '1',
+                DD_TRACE_OTEL_ENABLED               : 'true',
+                DD_INTEGRATIONS_ENABLED             : 'false',
+                DD_JMXFETCH_ENABLED                 : 'false',
+                DD_REMOTE_CONFIGURATION_ENABLED     : 'false',
+                DD_INSTRUMENTATION_TELEMETRY_ENABLED: 'false',
+                DD_LOGS_INJECTION                   : 'false',
+            ])
+        }
+    }
 }
 
 tasks.register('printEvents', JavaExec) {

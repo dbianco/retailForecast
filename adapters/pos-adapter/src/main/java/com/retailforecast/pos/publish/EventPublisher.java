@@ -31,9 +31,16 @@ public class EventPublisher {
     /** Events per business day that are sent and not yet acknowledged; failed ones stay counted. */
     private final ConcurrentSkipListMap<LocalDate, AtomicLong> unconfirmed = new ConcurrentSkipListMap<>();
 
+    private final PublishTracer tracer;
+
     public EventPublisher(Producer<String, GenericRecord> producer, String topic) {
+        this(producer, topic, PublishTracer.global(topic));
+    }
+
+    EventPublisher(Producer<String, GenericRecord> producer, String topic, PublishTracer tracer) {
         this.producer = producer;
         this.topic = topic;
+        this.tracer = tracer;
     }
 
     /**
@@ -66,7 +73,19 @@ public class EventPublisher {
         return config;
     }
 
-    static Map<String, Object> registryAuth(Settings settings) {
+    /**
+     * The second producer (F14b): the same delivery settings, its own client id and a bound on registry calls, so that
+     * a slow registry cannot hold the run. The line producer's settings are not touched.
+     */
+    public static Map<String, Object> forecastProducerConfig(Settings settings) {
+        Map<String, Object> config = new HashMap<>(producerConfig(settings));
+        config.put("client.id", "pos-adapter-forecast");
+        config.put("http.connect.timeout.ms", 5_000);
+        config.put("http.read.timeout.ms", 5_000);
+        return config;
+    }
+
+    public static Map<String, Object> registryAuth(Settings settings) {
         return Map.of("basic.auth.credentials.source", "USER_INFO",
                 "basic.auth.user.info", settings.schemaRegistryApiKey() + ":" + settings.schemaRegistryApiSecret());
     }
@@ -92,8 +111,9 @@ public class EventPublisher {
         AtomicLong pending = unconfirmed.computeIfAbsent(day, key -> new AtomicLong());
         pending.incrementAndGet();
         sent.incrementAndGet();
+        PublishTracer.Publish trace = tracer.start();
         try {
-            producer.send(new ProducerRecord<>(topic, line.basketId(), record), (metadata, failure) -> {
+            trace.send(() -> producer.send(new ProducerRecord<>(topic, line.basketId(), record), (metadata, failure) -> {
                 if (failure == null) {
                     acknowledged.incrementAndGet();
                     pending.decrementAndGet();
@@ -101,8 +121,10 @@ public class EventPublisher {
                     failed.incrementAndGet();
                     firstError.compareAndSet(null, failure);
                 }
-            });
+                trace.end(failure);
+            }));
         } catch (RuntimeException e) {
+            trace.end(e);
             // Never accepted by the producer, so it is not outstanding.
             sent.decrementAndGet();
             pending.decrementAndGet();

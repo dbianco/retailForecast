@@ -109,6 +109,71 @@ class AdapterPropertiesTest {
         assertRejected(Map.of("data-dir", empty.resolve("missing").toString()), "ADAPTER_DATA_DIR");
     }
 
+    private static final String STANDIN = "http://127.0.0.1:8077/invocations";
+
+    @Test
+    void enrichmentIsOffWhenUnsetOrFalseAndItsSettingsAreNotRead() {
+        assertThat(TestSettings.settings(Map.of()).enrichment()).isNull();
+        for (String off : new String[] {"", "false"}) {
+            var settings = TestSettings.settings(Map.of("enrich-forecast", off,
+                    "forecast-endpoint-url", "http://elsewhere.example.com/x",
+                    "topic-forecast", "retail.sales.line.v1"));
+
+            assertThat(settings.enrichment()).as(off).isNull();
+        }
+    }
+
+    @Test
+    void rejectsAnyOtherValueOfTheSwitch() {
+        for (String value : new String[] {"yes", "1", "TRUE"}) {
+            assertRejected(Map.of("enrich-forecast", value), "ADAPTER_ENRICH_FORECAST");
+        }
+    }
+
+    @Test
+    void readsTheEnrichmentSettings() {
+        var settings = TestSettings.settings(Map.of("enrich-forecast", "true", "forecast-endpoint-url", STANDIN));
+
+        assertThat(settings.enrichment().topic()).isEqualTo("retail.sales.forecast.v1");
+        assertThat(settings.enrichment().endpoint().source()).isEqualTo("standin");
+        assertThat(TestSettings.settings(Map.of("enrich-forecast", "true", "forecast-endpoint-url", STANDIN,
+                "topic-forecast", "other")).enrichment().topic()).isEqualTo("other");
+    }
+
+    @Test
+    void rejectsIncompleteEnrichmentSettings() {
+        assertRejected(Map.of("enrich-forecast", "true"), "FORECAST_ENDPOINT_URL");
+        assertRejected(Map.of("enrich-forecast", "true", "forecast-endpoint-url", "http://example.com/x"),
+                "FORECAST_ENDPOINT_URL");
+        assertRejected(Map.of("enrich-forecast", "true", "forecast-endpoint-url", "https://example.com/x"),
+                "FORECAST_ENDPOINT_TOKEN");
+        assertRejected(Map.of("enrich-forecast", "true", "forecast-endpoint-url", STANDIN,
+                "topic-forecast", "retail.sales.line.v1"), "KAFKA_TOPIC_FORECAST");
+    }
+
+    @Test
+    void neverShowsTheForecastToken() {
+        Map<String, String> values = Map.of("enrich-forecast", "true",
+                "forecast-endpoint-url", "https://example.com/x", "forecast-endpoint-token", "tok-123");
+        var properties = TestSettings.properties(values);
+        var settings = properties.validate();
+
+        assertThat(settings.redact("Bearer tok-123")).isEqualTo("Bearer ***");
+        assertThat(properties.toString()).doesNotContain("tok-123");
+        assertThat(settings.toString()).doesNotContain("tok-123");
+        assertThat(settings.enrichment().toString()).doesNotContain("tok-123");
+    }
+
+    @Test
+    void applicationYmlMapsTheEnrichmentVariables() throws IOException {
+        String yml = Files.readString(Path.of("adapters/pos-adapter/src/main/resources/application.yml"));
+
+        assertThat(yml).contains("enrich-forecast: \"${ADAPTER_ENRICH_FORECAST:}\"",
+                "topic-forecast: \"${KAFKA_TOPIC_FORECAST:}\"",
+                "forecast-endpoint-url: \"${FORECAST_ENDPOINT_URL:}\"",
+                "forecast-endpoint-token: \"${FORECAST_ENDPOINT_TOKEN:}\"");
+    }
+
     private static void assertRejected(Map<String, String> values, String message) {
         assertThatThrownBy(() -> TestSettings.settings(values))
                 .isInstanceOf(ConfigurationException.class)

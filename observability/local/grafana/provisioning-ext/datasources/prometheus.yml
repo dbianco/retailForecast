@@ -1,0 +1,12 @@
+# The core's Prometheus source, repeated because the extension has its own provisioning folder (a test compares them).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s

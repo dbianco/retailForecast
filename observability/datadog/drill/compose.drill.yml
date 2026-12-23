@@ -1,0 +1,50 @@
+# F13b offline drill (make f13b-agent-drill), over compose.yml and compose.ext-datadog.yml, project retail-f13b-drill.
+# The network is internal: nothing on it can reach Datadog or anything else. Paths are relative to observability/local.
+services:
+  stand-in:
+    image: python:3.11.13-slim
+    command: ["python", "/drill/stand_in.py"]
+    volumes:
+      - ../datadog/drill/stand_in.py:/drill/stand_in.py:ro
+      - ../datadog/drill/samples:/drill/samples:ro
+    networks:
+      drill:
+        aliases:
+          # The name under which the Agent reads the adapter.
+          - host.docker.internal
+
+  # Not started by the drill, but confined like the Agent: it posts to Datadog's API as soon as it runs.
+  dd-publisher:
+    environment:
+      DD_API_KEY: "00000000000000000000000000000000"
+    extra_hosts: !reset []
+    networks:
+      - drill
+
+  datadog-agent:
+    environment:
+      # A placeholder: it replaces whatever key the settings hold.
+      DD_API_KEY: "00000000000000000000000000000000"
+      DD_DD_URL: http://host.docker.internal:8080
+      DD_APM_DD_URL: http://host.docker.internal:8080
+      DD_LOGS_CONFIG_LOGS_DD_URL: host.docker.internal:8080
+      DD_LOGS_CONFIG_LOGS_NO_SSL: "true"
+      DD_LOGS_CONFIG_FORCE_USE_HTTP: "true"
+      DD_LOGS_CONFIG_USE_COMPRESSION: "false"
+      # So that the stand-in can read the payloads with the standard library.
+      DD_SERIALIZER_COMPRESSOR_KIND: zlib
+      DD_USE_V2_API_SERIES: "false"
+    ports: !reset []
+    extra_hosts: !reset []
+    # Sample log lines in place of the adapter's log folder.
+    volumes:
+      - ../datadog/drill/samples:/var/log/adapter:ro
+    networks:
+      - drill
+
+networks:
+  drill:
+    internal: true
+  # Also the network of any service this file does not name (compose run): nothing in this project has a route out.
+  default:
+    internal: true

@@ -487,6 +487,50 @@ The two `BUNDLE_VAR_*` variables have no defaults and the CLI does not keep valu
 
 **Removing it.** Delete the endpoint, the model `demand_forecast_serving`, the online table, the publisher's Postgres role and schema `feature_store`, then `databricks bundle destroy` in `serving/`. **Never delete the Lakebase project**: F9's data lives in it.
 
+## Forecasts on the event stream (F14b)
+
+With `ADAPTER_ENRICH_FORECAST=true` the point-of-sale adapter asks the forecast endpoint once per store, product and day
+and publishes a [`retail.sales.forecast.v1`](contracts/events/retail.sales.forecast.v1.md) event beside each sale line.
+`apps/forecast_demo/` is a one-form app that shows one prediction and its feature row. Off by default: the adapter then
+behaves exactly as before. The forecast of a day is repeated on every line of that day, so **never sum it over events**.
+
+**Only the local walkthrough has run**, against a stand-in that answers with the served model's request checks but a
+simple rule instead of the model: its numbers say nothing about the forecast
+(`specs/020-forecast-client/gates.md`).
+
+### Local walkthrough
+
+Needs Docker, a JDK 21 or newer and Python 3.11. The adapter and demo commands set `FORECAST_ENDPOINT_URL` to the
+stand-in themselves: keep that, because a `.env` filled in for the real endpoint holds the workspace URL and only a value
+set on the command wins over it.
+
+```bash
+docker compose -f docker-compose.kafka.yml up -d --wait   # creates both topics; rerun it on an older stack
+python3.11 -m venv .venv && . .venv/bin/activate
+pip install -r apps/forecast_demo/requirements.txt
+python apps/forecast_demo/standin.py                      # leave it running (port STANDIN_PORT, default 8077)
+
+# second terminal: one day with forecasts, then read them
+ADAPTER_ENRICH_FORECAST=true FORECAST_ENDPOINT_URL=http://127.0.0.1:8077/invocations \
+  ADAPTER_FROM_DATE=2026-11-24 ADAPTER_TO_DATE=2026-11-24 scripts/run_adapter_local.sh
+./gradlew :pos-adapter:printEvents --args='5 retail.sales.forecast.v1'
+
+# the demo
+. .venv/bin/activate
+FORECAST_ENDPOINT_URL=http://127.0.0.1:8077/invocations streamlit run apps/forecast_demo/app.py
+```
+
+The demo makes one attempt and does not retry: after a timeout, 429 or 5xx, submit again. (The adapter does retry.)
+
+### Against a workspace (NOT RUN)
+
+Deploy F14, put `FORECAST_ENDPOINT_URL` and a short-lived `FORECAST_ENDPOINT_TOKEN` of the scoring service principal in
+`.env`, and run the same adapter and demo commands **without** the `FORECAST_ENDPOINT_URL=` setting. For the feature row
+the demo also needs `DATABRICKS_HOST`, `WAREHOUSE_ID` and `DATABRICKS_PROFILE` (a named profile of your own, never
+`DEFAULT`, with `DATABRICKS_HOST` equal to its host); it reads the offline row of `pos_forecast_features`, which is not the row the endpoint looked up. The endpoint
+is chain-wide: whoever holds the token can ask about any store. For Confluent Cloud see the
+[adapter README](adapters/pos-adapter/README.md#confluent-cloud).
+
 ## How to run it
 
 The whole example runs in about 45 minutes: Databricks Free Edition for the lakehouse, and Docker on a laptop for Odoo. Everything uses the catalog `workspace` that Free Edition creates. On a full workspace, replace it with a catalog you can write to.
@@ -693,6 +737,21 @@ It publishes a day, stops the consumer (`pkill -f src/01b_stream_ingest.py`), pu
 **Workspace source (not run).** With the credentials of a dedicated service principal, `retail-stream-observer` (in no retail group), the exporter can read the workspace lag and the reconciliation difference, and `make f13-alert-demo LAG_SOURCE=workspace` drives the workspace stream; run `make f13-restart-exporter LAG_SOURCE=workspace` first. Setup is in [quickstart.md](specs/013-observability-core/quickstart.md), section "Workspace": create the principal, deploy `stream/`, run `stream_reconciliation` (`01c`) and then `grant_observer` (`01d`), and run `grant_observer` again whenever `01c` ran. The exporter's queries use the warehouse quota (lag every 60 s, reconciliation every 15 minutes), so stop the stack after a demo. **None of this has been run** ([gates](specs/013-observability-core/gates.md)).
 
 Stop it with `docker compose -f observability/local/compose.yml down`. If the Kafka topic was lost (`docker compose -f docker-compose.kafka.yml down`, or the broker container was recreated), run `make f12-reset` before `make f12-local`. On a Linux engine set `ADAPTER_METRICS_ADDRESS` and `KAFKA_DOCKER_BIND` to the Docker bridge address (not tested).
+
+## Optional observability extensions (F13b)
+
+One setting, `OBSERVABILITY_EXT`, adds logs and traces to the F13 stack: `local` shows them in Grafana (Loki, Tempo;
+Docker only, no account), `datadog` sends them with metrics to Datadog. The default, `none`, changes nothing.
+
+```bash
+make f13b-up OBSERVABILITY_EXT=local
+OBSERVABILITY_EXT=local make f13-backfill     # then http://localhost:3000/d/retail-signals
+make f13b-down
+```
+
+Details: [`observability/local/README.md`](observability/local/README.md) and
+[`observability/datadog/README.md`](observability/datadog/README.md). Only the local path and offline checks were run;
+nothing was run against a Datadog account or a workspace.
 
 ## Ask the catalog (F15)
 

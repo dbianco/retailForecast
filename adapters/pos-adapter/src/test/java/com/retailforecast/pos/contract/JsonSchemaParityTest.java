@@ -12,17 +12,22 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.avro.LogicalTypes;
 import org.apache.avro.Schema;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The committed JSON Schema copy must say what the Avro contract says. */
 class JsonSchemaParityTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Path AVRO = Path.of("contracts/events/retail.sales.line.v1.avsc");
-    private static final Path JSON = Path.of("contracts/events/retail.sales.line.v1.schema.json");
+    private static final Path CONTRACTS = Path.of("contracts/events");
+    private static final Path JSON = CONTRACTS.resolve("retail.sales.line.v1.schema.json");
 
-    @Test
-    void matchesTheSchemaDerivedFromAvro() throws IOException {
-        assertThat(MAPPER.readTree(JSON.toFile())).isEqualTo(derive(new Schema.Parser().parse(AVRO.toFile())));
+    @ParameterizedTest
+    @ValueSource(strings = {"retail.sales.line.v1", "retail.sales.forecast.v1"})
+    void matchesTheSchemaDerivedFromAvro(String contract) throws IOException {
+        var avro = new Schema.Parser().parse(CONTRACTS.resolve(contract + ".avsc").toFile());
+
+        assertThat(MAPPER.readTree(CONTRACTS.resolve(contract + ".schema.json").toFile())).isEqualTo(derive(avro));
     }
 
     @Test
@@ -69,6 +74,8 @@ class JsonSchemaParityTest {
             property.put("type", "string");
         } else if (type.getLogicalType() == null && type.getType() == Schema.Type.INT) {
             property.put("type", "integer");
+        } else if (type.getLogicalType() == null && type.getType() == Schema.Type.DOUBLE) {
+            property.put("type", "number");
         } else {
             // A new kind of field needs a decision about its JSON form.
             throw new AssertionError("No JSON mapping for " + type);

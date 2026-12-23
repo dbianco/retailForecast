@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "com.retailforecast.events.sales.v1.SalesForecast",
+  "description": "The forecast of one product in one store for one whole day, repeated on every matching sale line. Never sum over events.",
+  "type": "object",
+  "required": ["store_id", "product_id", "basket_id", "sale_date", "event_ts", "forecast_units", "p10", "p90", "forecast_source"],
+  "properties": {
+    "store_id": {"type": "string", "description": "Store of the sale line."},
+    "product_id": {"type": "string", "description": "Product of the sale line."},
+    "basket_id": {"type": "string", "description": "Basket of the sale line. Also the record key."},
+    "sale_date": {"type": "string", "description": "UTC date of event_ts, YYYY-MM-DD: the day the forecast is for."},
+    "event_ts": {"type": "string", "format": "date-time", "description": "The sale line's timestamp. Synthetic, UTC."},
+    "forecast_units": {"type": "number", "description": "Forecast units of this product in this store for the whole day. Never sum over events."},
+    "p10": {"type": "number", "description": "Low estimate of the same day's units (10th percentile)."},
+    "p90": {"type": "number", "description": "High estimate of the same day's units (90th percentile)."},
+    "forecast_source": {"type": "string", "description": "standin: a rule on sample data, not a model. endpoint: the served model."}
+  }
+}

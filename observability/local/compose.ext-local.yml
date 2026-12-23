@@ -1,0 +1,46 @@
+# F13b local extension, over compose.yml (OBSERVABILITY_EXT=local make f13b-up). Paths are relative to this folder.
+services:
+  alloy:
+    image: grafana/alloy:v1.23.0
+    command:
+      - run
+      - --disable-reporting
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ../../tmp/observability/logs:/var/log/adapter:ro
+      - alloy_positions:/var/lib/alloy/data
+
+  loki:
+    image: grafana/loki:3.7.11
+    command:
+      - -config.file=/etc/loki/loki.yaml
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki_data:/loki
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    command:
+      - -config.file=/etc/tempo/tempo.yaml
+    ports:
+      - "127.0.0.1:${TEMPO_OTLP_PORT:-4318}:4318"
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+
+  # Its own provisioning, dashboards and data, so that none of this exists in the Grafana of "none".
+  grafana:
+    environment:
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning-ext
+    volumes:
+      - ./grafana/provisioning-ext:/etc/grafana/provisioning-ext:ro
+      - ./dashboards-ext:/etc/grafana/dashboards-ext:ro
+      - grafana_data_ext:/var/lib/grafana
+
+volumes:
+  alloy_positions:
+  loki_data:
+  tempo_data:
+  grafana_data_ext:
