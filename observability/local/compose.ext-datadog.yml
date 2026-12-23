@@ -1,0 +1,60 @@
+# F13b hosted extension, over compose.yml (OBSERVABILITY_EXT=datadog make f13b-up). Paths are relative to this folder.
+# Sends the adapter's counters, traces and log lines, the lag gauges and what the Agent itself collects to Datadog.
+services:
+  datadog-agent:
+    image: gcr.io/datadoghq/agent:7.87.0
+    environment:
+      # Given by ext.py from observability/local/.env; never a literal here.
+      DD_API_KEY: ${DD_API_KEY:-}
+      DD_SITE: ${DD_SITE:-datadoghq.com}
+      # Without a container runtime socket the Agent cannot find a host name and exits (gate L9).
+      DD_HOSTNAME: retail-f13b-laptop
+      DD_APM_ENABLED: "true"
+      DD_APM_NON_LOCAL_TRAFFIC: "true"
+      DD_LOGS_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${DD_APM_PORT:-8126}:8126"
+    configs:
+      - source: datadog_openmetrics
+        target: /etc/datadog-agent/conf.d/openmetrics.d/conf.yaml
+    volumes:
+      - ../../tmp/observability/logs:/var/log/adapter:ro
+      - ../datadog/agent/logs.yaml:/etc/datadog-agent/conf.d/pos_adapter.d/conf.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # The lag of the local stream, from F12's function, so that the consumer-stop demo can drive the hosted monitor.
+  dd-publisher:
+    build: ./exporters
+    command: ["python", "publisher.py"]
+    environment:
+      DD_API_KEY: ${DD_API_KEY:-}
+      DD_SITE: ${DD_SITE:-datadoghq.com}
+      KAFKA_DOCKER_PORT: ${KAFKA_DOCKER_PORT:-9094}
+      KAFKA_TOPIC_SALES: ${KAFKA_TOPIC_SALES:-}
+      STREAM_DIR: /stream
+    volumes:
+      - ../datadog/publisher.py:/app/publisher.py:ro
+      - ../../src:/app/src:ro
+      - ${STREAM_DIR_HOST:-../../tmp/stream}:/stream:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+configs:
+  # Written by compose, as Prometheus's target is, because it needs the adapter's metrics port.
+  datadog_openmetrics:
+    content: |
+      init_config: {}
+      instances:
+        - openmetrics_endpoint: http://host.docker.internal:${ADAPTER_METRICS_PORT:-9404}/actuator/prometheus
+          namespace: retail
+          # The default of 15 s equals the whole linger of a short run.
+          min_collection_interval: 5
+          # Collected as gauges: the first sample of a counter would only be a baseline.
+          metrics:
+            - retail_adapter_events_published:
+                name: adapter.events.published
+                type: gauge
+            - retail_adapter_events_failed:
+                name: adapter.events.failed
+                type: gauge

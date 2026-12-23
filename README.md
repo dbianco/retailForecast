@@ -738,6 +738,21 @@ It publishes a day, stops the consumer (`pkill -f src/01b_stream_ingest.py`), pu
 
 Stop it with `docker compose -f observability/local/compose.yml down`. If the Kafka topic was lost (`docker compose -f docker-compose.kafka.yml down`, or the broker container was recreated), run `make f12-reset` before `make f12-local`. On a Linux engine set `ADAPTER_METRICS_ADDRESS` and `KAFKA_DOCKER_BIND` to the Docker bridge address (not tested).
 
+## Optional observability extensions (F13b)
+
+One setting, `OBSERVABILITY_EXT`, adds logs and traces to the F13 stack: `local` shows them in Grafana (Loki, Tempo;
+Docker only, no account), `datadog` sends them with metrics to Datadog. The default, `none`, changes nothing.
+
+```bash
+make f13b-up OBSERVABILITY_EXT=local
+OBSERVABILITY_EXT=local make f13-backfill     # then http://localhost:3000/d/retail-signals
+make f13b-down
+```
+
+Details: [`observability/local/README.md`](observability/local/README.md) and
+[`observability/datadog/README.md`](observability/datadog/README.md). Only the local path and offline checks were run;
+nothing was run against a Datadog account or a workspace.
+
 ## Ask the catalog (F15)
 
 A search box over the 40 products: type "productos para desayuno" and see the ten best matches with a score and a "why?" expander. **Nothing in this section has run in a workspace**; [gates](specs/015-vector-search-catalog/gates.md) lists what is unverified, and whether Free Edition offers managed Vector Search at all is open.

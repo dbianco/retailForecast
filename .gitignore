@@ -54,3 +54,6 @@ build/
 
 # Local stream ingest data, progress and jar cache (F12)
 tmp/
+
+# The sample log of the offline Agent drill (F13b), despite *.log above
+!observability/datadog/drill/samples/adapter.log

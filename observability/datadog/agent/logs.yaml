@@ -1,0 +1,6 @@
+# F13b hosted extension: the Agent tails the adapter's masked log file (mounted read only).
+logs:
+  - type: file
+    path: /var/log/adapter/adapter.log
+    service: pos-adapter
+    start_position: beginning

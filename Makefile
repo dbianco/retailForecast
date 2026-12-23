@@ -54,3 +54,20 @@ f13-restart-exporter:
 # Stop the consumer for six minutes and watch the alert fire, reach the receiver and resolve (about ten minutes)
 f13-alert-demo:
 	$(PYTHON) observability/local/alert_demo.py demo --source $(LAG_SOURCE)
+
+.PHONY: f13b-up f13b-down f13b-agent-drill
+# F13b optional extensions: OBSERVABILITY_EXT=none (default), local or datadog (observability/local/README.md)
+f13b-up:
+	$(PYTHON) observability/local/ext.py up
+
+f13b-down:
+	$(PYTHON) observability/local/ext.py down
+
+# The Datadog Agent against a local stand-in on a network with no route out: no account, nothing leaves the machine
+f13b-agent-drill:
+	$(PYTHON) observability/local/ext.py drill
+
+.PHONY: datadog-apply
+# Create or update the Datadog dashboard and monitor (observability/datadog/README.md). Needs an account; not run.
+datadog-apply:
+	$(PYTHON) observability/datadog/apply.py

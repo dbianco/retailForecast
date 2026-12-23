@@ -45,6 +45,9 @@ metrics endpoint is tested by `./gradlew :pos-adapter:test`. CI does not run the
 docker compose -f observability/local/compose.yml run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/rules_test.yml
 ```
 
+The F13b tests are in the same folder and need nothing either. To check the Datadog Agent's configuration by hand,
+with Docker and no account (nothing can leave the machine): `make f13b-agent-drill`.
+
 `bundle-validate` also validates the dashboard resource (`src/dashboards/retail_sales_demand.lvdash.json`), and
 `tests/test_dashboard_definition.py` runs in the `test` job: it checks the file and that its datasets match
 `src/03_dashboard_queries.sql`.

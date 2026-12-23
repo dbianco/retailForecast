@@ -75,6 +75,15 @@ must be `https`, and the adapter never registers a schema.
 **Exit codes.** 0 done (also after SIGTERM with everything acknowledged), 1 broker, registry, delivery or data failure,
 or events still unacknowledged at shutdown, 2 configuration or credentials.
 
+**Optional telemetry (F13b).** With `OBSERVABILITY_EXT=local` or `datadog`, `bootRun` writes a structured log to
+`tmp/observability/logs/adapter.log`, masks the configured secrets in every record, and attaches the OpenTelemetry or
+Datadog Java agent (downloaded then, checked against a SHA-256 pinned in `build.gradle`; a mismatch stops the run before
+publishing). The agents instrument nothing by themselves: the adapter creates two spans, `sales.publish` (until the
+broker answers) and its child `sales.send`, for the first publish and then at most one a second, 500 a run, with no key,
+value or message text and no record headers. A normal end waits `TELEMETRY_DRAIN_SECONDS` (3, at most 5) for the last
+spans; a stopped run does not wait. In `none` (default), or with `java -jar` or an IDE, none of this happens. See
+[`observability/local/README.md`](../../observability/local/README.md).
+
 **Metrics (F13).** While it runs, `GET /actuator/prometheus` serves `retail_adapter_events_published_total` and
 `retail_adapter_events_failed_total`, and nothing else. It does not change what is published or the exit code. To watch
 it on a dashboard: [`observability/local/README.md`](../../observability/local/README.md).

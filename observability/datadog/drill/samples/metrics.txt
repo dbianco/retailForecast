@@ -1,0 +1,6 @@
+# HELP retail_adapter_events_published_total Events acknowledged by the broker
+# TYPE retail_adapter_events_published_total counter
+retail_adapter_events_published_total 41.0
+# HELP retail_adapter_events_failed_total Events whose delivery failed
+# TYPE retail_adapter_events_failed_total counter
+retail_adapter_events_failed_total 1.0

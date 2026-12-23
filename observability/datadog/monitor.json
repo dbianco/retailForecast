@@ -1,0 +1,17 @@
+{
+  "name": "retail_stream_lag_exceeds_5m",
+  "type": "metric alert",
+  "query": "max(last_1m):max:retail.stream.offset_age_seconds{source:local} > 300",
+  "message": "The offset age of the local sales stream is above 300 seconds: the consumer is stopped or nothing is published.",
+  "tags": [
+    "managed_by:retail-f13b"
+  ],
+  "options": {
+    "thresholds": {
+      "critical": 300
+    },
+    "require_full_window": false,
+    "on_missing_data": "resolve",
+    "include_tags": true
+  }
+}

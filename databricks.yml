@@ -262,6 +262,24 @@ resources:
           notebook_task:
             notebook_path: ./src/09b_crm_ai_fill.py
 
+    # F13b: job state and stream lag to Datadog (not run yet). Its own job, so that it cannot fail or delay retail_daily.
+    # Without the secret retail_observability/dd_api_key it succeeds and sends nothing.
+    retail_metrics_export:
+      name: retail-demo-metrics-export
+      schedule:
+        quartz_cron_expression: "0 0/15 * * * ?"
+        timezone_id: America/Argentina/Cordoba
+        pause_status: PAUSED
+      tasks:
+        - task_key: metrics_export
+          notebook_task:
+            notebook_path: ./src/11_metrics_export.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              dd_site: datadoghq.com
+              daily_job_id: ${resources.jobs.retail_daily.id}
+
 targets:
   dev:
     mode: development
