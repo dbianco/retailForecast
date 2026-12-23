@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-17
 
-**Status**: Draft
+**Status**: Completed (2026-12-18)
 
 **Input**: User description: "F2. Reliable Odoo extractor: retries, logging and unit tests. The Odoo client raises on the first error and the extract only prints to the console; the watermark is saved even when nothing was uploaded. A scheduled extract must survive temporary failures, leave a trace, and never lose CRM changes."
 

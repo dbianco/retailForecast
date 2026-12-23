@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-21
 
-**Status**: Draft
+**Status**: Completed (2026-12-21), workspace gates pending
 
 **Input**: User description: "F6. Inventory, stock cover and stock-out alerts. The generator simulates about 1% stock-out days, but there is no inventory data, so the demo can forecast demand but not say what to order. As a replenishment analyst, I want to see each store's stock cover in days against the forecast, so that I can act before products run out."
 

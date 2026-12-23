@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft (decisions Q1 and Q2 confirmed by the coordinator, 2026-12-22)
+**Status**: Completed (2026-12-22), workspace gates pending
 
 **Input**: User description: "F14. Model Serving endpoint + Feature Store online publishing (Lakebase)" (full text: `docs/plan.md`, section F14, and the F14 smoke test in the same file).
 

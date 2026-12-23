@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft
+**Status**: Completed (2026-12-23), workspace gates pending
 
 **Input**: User description: "F15. Vector Search + 'ask the catalog' mini-app" (full text: `docs/plan.md`, section F15, and its Free Edition smoke test in the same file).
 

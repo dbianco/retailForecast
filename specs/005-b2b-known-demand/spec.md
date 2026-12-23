@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-21
 
-**Status**: Draft
+**Status**: Completed (2026-12-21)
 
 **Input**: User description: "F5. B2B contracts as known future demand in the forecast. The CRM knows about contracts that start next month, but the forecast only learns from past retail sales. A won hotel contract for household products is future demand the model ignores. As a store manager, I want won B2B contracts included in my store's forecast, so that I order enough for new business customers. Define how a won contract turns into daily units (monthly value / average price of the contract's category / days in the month, starting on the close date) and document the assumption; make the contract category structured instead of text in the opportunity name, and add a contract start date, in the seed data and the extract; add a known B2B units feature per store, category and day, and a separate B2B line in the demand forecast table; backtest the forecast with and without the B2B feature. Acceptance: a store with a contract won in the forecast period gets a higher forecast by roughly the contract's daily units; backtest error does not get worse for stores without B2B contracts; the design decision on how to represent the category in the CRM (tag, product line, or custom field) is recorded, including why a custom module was or was not used."
 

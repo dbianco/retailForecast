@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-20
 
-**Status**: Draft
+**Status**: Completed (2026-12-21), workspace gates pending
 
 **Input**: User description: "F4. Forecast prediction intervals. The forecast gives one number per day. Planners need to know the likely range, especially for products with a high backtest error. As a demand planner, I want a low and a high estimate with each forecast, so that I can choose safety stock based on the uncertainty. Add a low (10th percentile) and a high (90th percentile) estimate to every daily forecast row, ordered so that low <= forecast <= high; measure interval coverage in the backtest and record it with the other backtest metrics; show the range as a band around the forecast line in the forecast dashboard dataset; the three models are registered under a documented naming and alias scheme; update the Genie space instructions."
 
