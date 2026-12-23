@@ -27,7 +27,8 @@ the sub-worker settles. The loop ends when `tasks.md` is reviewed PASS or
 any review reports ISSUES.
 
 Artifacts land in the usual spec-kit layout; reviews land under
-`specs/<nnn>-<slug>/reviews/{specify,plan,tasks}-review.md`.
+`specs/<nnn>-<slug>/reviews/{specify,plan,tasks}-review.md` (latest round) with
+a copy of every round in `reviews/history/`.
 
 The doc coordinator never runs `/speckit-implement`, never commits, never
 pushes.
@@ -38,7 +39,7 @@ pushes.
    final mail.
 2. Fix the artifact by hand or by re-running the generation step manually
    (`/speckit-specify`, etc.).
-3. Delete `reviews/<stage>-review.md` to signal "re-review needed".
+3. Delete `reviews/<stage>-review.md` to signal "re-review needed" (the round stays in `reviews/history/`, see "Review history").
 4. Relaunch the coordinator with the same command. It picks up from the
    current state.
 
@@ -90,7 +91,8 @@ branch declared in `spec.md`; that is normal.
 
 - **Review ISSUES**: read the review file(s) named in the final mail, fix
   the code by hand, delete the affected
-  `reviews/implement-review-{claude,codex}.md` files, relaunch.
+  `reviews/implement-review-{claude,codex}.md` files (their rounds stay in
+  `reviews/history/`), relaunch.
 - **Partial implement** (`tasks.md` not fully ticked but a review already
   ran): decide between finishing the remaining tasks by hand then
   re-launching, or deleting both reviewer files and re-running
@@ -107,6 +109,24 @@ The implement coordinator uses `--agent codex` for the second reviewer.
 If the Codex agent is not enabled on this Orca worker server, that
 dispatch fails and the coordinator reports "Codex unavailable, Claude-
 only review". The pipeline still produces a Claude review.
+
+## Spec status
+
+Each `spec.md` starts as `**Status**: Draft`. When the implement pipeline ends with both reviewers PASS, the implement coordinator rewrites that one line:
+
+- `**Status**: Completed (<date>)`, or
+- `**Status**: Completed (<date>), workspace gates pending` when the spec's `gates.md` still has `NOT RUN` lines (code and tests done and reviewed, the checks that need a real workspace not run).
+
+A pause, a failure or a partial implement leaves `Draft`. When a gate is later run for real, update the line by hand (drop `, workspace gates pending` once no `NOT RUN` is left). Other documents keep their own status (ADRs use `accepted`, for example).
+
+## Review history
+
+Reviews are never lost. Every review is written twice with the same content:
+
+- `reviews/<name>.md` — the **latest** round. The coordinators read the verdict from here, and a caller deletes it to ask for a new round, exactly as before.
+- `reviews/history/<name>-r<N>.md` — the permanent copy of round `N` (`specify-review-r1.md`, `plan-review-r2.md`, `implement-review-claude-r3.md`...). The reviewer computes `N` as the number of history files already there plus one, and writes `round: <N>` in the file.
+
+So `ls reviews/history/` shows how a review evolved and `diff` between two rounds shows what changed. Each implement reviewer counts its own rounds: if Codex did not run in a round, its numbers fall behind Claude's. Never delete or edit a history file. Commit `reviews/history/` together with the reviews. Features reviewed before this change have no history before the round that was latest at that time.
 
 ## Files
 
