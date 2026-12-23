@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft
+**Status**: Completed (2026-12-23), workspace gates pending
 
 **Input**: User description: "F7b. Open access mode (workspaces without account groups)" (full text: `docs/plan.md`, section F7b). Background: gate G1 of F7 failed on Free Edition on 2026-12-22 (`specs/008-region-row-filters/gates.md`).
 
