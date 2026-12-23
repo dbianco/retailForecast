@@ -6,8 +6,11 @@
 # the separate serving/ bundle is deployed, the refresh of the forecast endpoint (`refresh_serving`, F14). Everything here can also be created by hand in the UI
 # (see README's "How to run it").
 #
-# Region-based access needs the groups retail-hq and retail-region-* to exist before deploying, and the identity that
-# deploys and runs the job to be in retail-hq (see README's "Access control").
+# Region-based access (access_mode=enforced, the default) needs the groups retail-hq and retail-region-* to exist before
+# deploying, and the identity that deploys and runs the job to be in retail-hq (see README's "Access control"). A workspace
+# that cannot have account groups deploys with access_mode=open, which has NO regional access control (demos only):
+#
+#   databricks bundle deploy --profile <name> -t open
 #
 #   databricks auth login --host https://<your-workspace-url>
 #   databricks bundle validate
@@ -32,6 +35,28 @@ variables:
     description: SQL warehouse that runs the dashboard queries. Override with --var warehouse_id=<id>
     lookup:
       warehouse: "Serverless Starter Warehouse"
+  access_mode:
+    description: >-
+      enforced (region groups) or open (no regional access control, demos only). Any other value stops the job
+    default: enforced
+  dashboard_readers:
+    description: Who can open the dashboard. A deploy on a workspace without the retail groups must override it
+    type: complex
+    default:
+      - level: CAN_READ
+        group_name: retail-hq
+      - level: CAN_READ
+        group_name: retail-region-amba
+      - level: CAN_READ
+        group_name: retail-region-centro
+      - level: CAN_READ
+        group_name: retail-region-cuyo
+      - level: CAN_READ
+        group_name: retail-region-noa
+      - level: CAN_READ
+        group_name: retail-region-patagonia
+      - level: CAN_READ
+        group_name: retail-region-costa
 
 resources:
   dashboards:
@@ -44,21 +69,7 @@ resources:
       dataset_schema: ${var.schema}
       embed_credentials: false
       # Each viewer's queries run with their own permissions; the row filters limit them to their regions
-      permissions:
-        - level: CAN_READ
-          group_name: retail-hq
-        - level: CAN_READ
-          group_name: retail-region-amba
-        - level: CAN_READ
-          group_name: retail-region-centro
-        - level: CAN_READ
-          group_name: retail-region-cuyo
-        - level: CAN_READ
-          group_name: retail-region-noa
-        - level: CAN_READ
-          group_name: retail-region-patagonia
-        - level: CAN_READ
-          group_name: retail-region-costa
+      permissions: ${var.dashboard_readers}
 
   pipelines:
     retail_pipeline:
@@ -94,20 +105,44 @@ resources:
         # each sample file and writes stable-named id snapshots. A fresh
         # workspace reaches a green retail_daily run with no manual upload.
         # seed_data and seed_odoo land in disjoint volume paths, so they
-        # fan out from access_functions in parallel; refresh_pipeline joins them.
+        # fan out from the access functions task in parallel; refresh_pipeline joins them.
         - task_key: setup_schema
           notebook_task:
             notebook_path: ./src/00_setup.sql
-        # Functions of the row filters and the email mask: the pipeline tables name them, so they come first.
-        # Fails when the job identity is not in retail-hq.
-        - task_key: access_functions
+        # F7b: stops the run on a value of access_mode other than enforced or open, before either branch
+        - task_key: access_mode_check
           depends_on:
             - task_key: setup_schema
           notebook_task:
+            notebook_path: ./src/05_access_mode_check.sql
+            base_parameters:
+              access_mode: ${var.access_mode}
+        - task_key: access_is_open
+          depends_on:
+            - task_key: access_mode_check
+          condition_task:
+            op: EQUAL_TO
+            left: ${var.access_mode}
+            right: open
+        # Functions of the row filters and the email mask: the pipeline tables name them, so they come first.
+        # Enforced mode fails when the job identity is not in retail-hq.
+        - task_key: access_functions
+          depends_on:
+            - task_key: access_is_open
+              outcome: "false"
+          notebook_task:
             notebook_path: ./src/05_access_control.sql
+        - task_key: access_functions_open
+          depends_on:
+            - task_key: access_is_open
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./src/05_access_control_open.sql
         - task_key: seed_data
           depends_on:
             - task_key: access_functions
+            - task_key: access_functions_open
+          run_if: AT_LEAST_ONE_SUCCESS
           notebook_task:
             notebook_path: ./src/01_generate_data.py
             base_parameters:
@@ -115,6 +150,8 @@ resources:
         - task_key: seed_odoo
           depends_on:
             - task_key: access_functions
+            - task_key: access_functions_open
+          run_if: AT_LEAST_ONE_SUCCESS
           notebook_task:
             notebook_path: ./src/00b_seed_odoo.py
             base_parameters:
@@ -147,16 +184,32 @@ resources:
           notebook_task:
             notebook_path: ./src/02_metric_view.sql
         # Row filters on the notebook tables, completeness checks, then SELECT grants object by object.
-        - task_key: apply_access
+        - task_key: access_is_open_apply
           depends_on:
             - task_key: stock_cover
             - task_key: metric_view
+          condition_task:
+            op: EQUAL_TO
+            left: ${var.access_mode}
+            right: open
+        - task_key: apply_access
+          depends_on:
+            - task_key: access_is_open_apply
+              outcome: "false"
           notebook_task:
             notebook_path: ./src/05c_apply_access.sql
+        - task_key: apply_access_open
+          depends_on:
+            - task_key: access_is_open_apply
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./src/05c_apply_access_open.sql
         # F14: the model inputs of the last 28 days of sales and the next 28, into the table that 05c created
         - task_key: build_feature_table
           depends_on:
             - task_key: apply_access
+            - task_key: apply_access_open
+          run_if: AT_LEAST_ONE_SUCCESS
           notebook_task:
             notebook_path: ./src/08_build_feature_table.py
             base_parameters:
@@ -177,3 +230,14 @@ targets:
   dev:
     mode: development
     default: true
+  # Open access mode (F7b): same deployment as dev (same state path), with the two values that a command line cannot
+  # set (a complex variable accepts neither --var nor BUNDLE_VAR_*). No regional access control: demos only.
+  open:
+    mode: development
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/dev
+    variables:
+      access_mode: open
+      dashboard_readers:
+        - level: CAN_READ
+          group_name: users

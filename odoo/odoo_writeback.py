@@ -1,12 +1,13 @@
 """Write the customer health score of the lakehouse back to Odoo as one contact tag per company (F10).
 
-    python odoo/odoo_writeback.py --warehouse-id <id> [--dry-run] [--db <database>]
+    python odoo/odoo_writeback.py --warehouse-id <id> [--dry-run] [--db <database>] [--access-mode enforced|open]
 
 Reads ``gold_customer_health`` through a SQL warehouse as a member of ``retail-hq`` (``databricks auth login``), then makes every
 scored company carry exactly one of the tags ``Health: high|medium|low`` and removes them from companies without a score. Only
 companies whose health tags differ are written, and only health tag ids appear in the commands. The tags must exist already
-(``setup_writeback.py``). It uses its own key, ``ODOO_WRITEBACK_API_KEY``. Exit codes: 0 ok, 1 a company failed or a
-precondition stopped the run, 2 Odoo or Databricks credentials missing or rejected.
+(``setup_writeback.py``). It uses its own key, ``ODOO_WRITEBACK_API_KEY``. On a workspace deployed with ``access_mode=open``
+(F7b, no regional access control) pass ``--access-mode open``, which skips the ``retail-hq`` check.
+Exit codes: 0 ok, 1 a company failed or a precondition stopped the run, 2 Odoo or Databricks credentials missing or rejected.
 """
 from __future__ import annotations
 
@@ -104,11 +105,14 @@ def query(statements, warehouse_id: str, statement: str, sleep=time.sleep) -> li
     return rows
 
 
-def read_scores(statements, warehouse_id: str, catalog: str, schema: str, sleep=time.sleep) -> dict[int, str]:
-    """``{customer_id: health_level}`` of the whole table. The row filter would hide companies from anyone but retail-hq."""
-    member = query(statements, warehouse_id, "SELECT is_account_group_member('retail-hq')", sleep)
-    if not member or str(member[0][0]).lower() != "true":
-        raise Aborted("the Databricks identity is not a member of retail-hq, so it cannot read every score")
+def read_scores(statements, warehouse_id: str, catalog: str, schema: str, sleep=time.sleep,
+                access_mode: str = "enforced") -> dict[int, str]:
+    """``{customer_id: health_level}`` of the whole table. The row filter would hide companies from anyone but retail-hq,
+    except in the ``open`` access mode, where it hides nothing."""
+    if access_mode != "open":
+        member = query(statements, warehouse_id, "SELECT is_account_group_member('retail-hq')", sleep)
+        if not member or str(member[0][0]).lower() != "true":
+            raise Aborted("the Databricks identity is not a member of retail-hq, so it cannot read every score")
     table = f"{catalog}.{schema}.gold_customer_health"
     rows = query(statements, warehouse_id, f"SELECT customer_id, health_level FROM {table}", sleep)
     if not rows:
@@ -212,6 +216,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--catalog", type=_identifier, default="workspace")
     parser.add_argument("--schema", type=_identifier, default="retail_demo")
     parser.add_argument("--db", help="Odoo database (default: ODOO_DB); test against a duplicate of the source database")
+    parser.add_argument("--access-mode", choices=("enforced", "open"), default="enforced",
+                        help=("access_mode of the deployed bundle; open skips the retail-hq membership check. Use it only "
+                              "on a bundle deployed with -t open: against an enforced one a non-HQ identity sees part of "
+                              "the table and would remove health tags"))
     args = parser.parse_args(argv)
     args.warehouse_id = args.warehouse_id or os.environ.get("DATABRICKS_WAREHOUSE_ID")
     if not args.warehouse_id:
@@ -249,7 +257,7 @@ def main(argv=None, client: Optional[OdooClient] = None, statements=None, sleep=
         except Exception as err:  # the SDK raises ValueError and others when it finds no usable credentials
             return abort(f"no Databricks credentials: {err}", 2)
     try:
-        scores = read_scores(statements, args.warehouse_id, args.catalog, args.schema, sleep)
+        scores = read_scores(statements, args.warehouse_id, args.catalog, args.schema, sleep, access_mode=args.access_mode)
     except Aborted as err:
         return abort(str(err), err.exit_code)
     except Exception as err:  # any SDK or transport error: the table could not be read

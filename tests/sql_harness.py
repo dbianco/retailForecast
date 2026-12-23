@@ -201,11 +201,11 @@ def set_groups(con: duckdb.DuckDBPyConnection, groups) -> None:
     con.execute(f"CREATE OR REPLACE MACRO is_account_group_member(g) AS list_contains([{literal}]::VARCHAR[], g)")
 
 
-def load_access_functions(con: duckdb.DuckDBPyConnection, groups=DEFAULT_GROUPS) -> None:
-    """Create each SQL function of ``05_access_control.sql`` as a macro (its ``assert_true`` guard is skipped)."""
+def load_access_functions(con: duckdb.DuckDBPyConnection, groups=DEFAULT_GROUPS, path: Path = ACCESS_SQL) -> None:
+    """Create each SQL function of ``05_access_control.sql`` (or ``path``) as a macro (its ``assert_true`` guard is skipped)."""
     set_groups(con, groups)
     con.execute("CREATE OR REPLACE MACRO assert_true(c, message) AS CASE WHEN c THEN NULL ELSE error(message) END")
-    for statement in split_notebook_statements(ACCESS_SQL):
+    for statement in split_notebook_statements(path):
         match = re.match(
             r"CREATE OR REPLACE FUNCTION\s+([\w.]+)\s*\(([^)]*)\)\s*RETURNS\s.*?\bRETURN\b(.*)$", statement, flags=re.S)
         if not match:

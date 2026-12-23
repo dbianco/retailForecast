@@ -361,21 +361,29 @@ def test_job_order():
     needs = {key: {d["task_key"] for d in t.get("depends_on", [])} for key, t in tasks.items()}
     assert needs == {
         "setup_schema": set(),
-        "access_functions": {"setup_schema"},
-        "seed_data": {"access_functions"},
-        "seed_odoo": {"access_functions"},
+        "access_mode_check": {"setup_schema"},
+        "access_is_open": {"access_mode_check"},
+        "access_functions": {"access_is_open"},
+        "access_functions_open": {"access_is_open"},
+        "seed_data": {"access_functions", "access_functions_open"},
+        "seed_odoo": {"access_functions", "access_functions_open"},
         "refresh_pipeline": {"seed_data", "seed_odoo"},
         "demand_forecast": {"refresh_pipeline"},
         "stock_cover": {"demand_forecast"},
         "metric_view": {"refresh_pipeline"},
-        "apply_access": {"stock_cover", "metric_view"},
-        "build_feature_table": {"apply_access"},
+        "access_is_open_apply": {"stock_cover", "metric_view"},
+        "apply_access": {"access_is_open_apply"},
+        "apply_access_open": {"access_is_open_apply"},
+        "build_feature_table": {"apply_access", "apply_access_open"},
         "refresh_serving": {"build_feature_table"},
     }
     paths = {key: t["notebook_task"]["notebook_path"] for key, t in tasks.items() if "notebook_task" in t}
     assert paths["access_functions"] == "./src/05_access_control.sql"
     assert paths["metric_view"] == "./src/02_metric_view.sql"
     assert paths["apply_access"] == "./src/05c_apply_access.sql"
+    assert paths["access_mode_check"] == "./src/05_access_mode_check.sql"
+    assert paths["access_functions_open"] == "./src/05_access_control_open.sql"
+    assert paths["apply_access_open"] == "./src/05c_apply_access_open.sql"
     assert paths["build_feature_table"] == "./src/08_build_feature_table.py"
     assert paths["refresh_serving"] == "./src/08c_trigger_serving_refresh.py"
     assert tasks["refresh_serving"]["timeout_seconds"] == 3600
@@ -399,9 +407,12 @@ def test_the_main_bundle_names_no_service_principal_and_no_lakebase_object():
 
 
 def test_dashboard_runs_as_the_viewer_and_is_readable_by_the_seven_groups():
-    dashboard = bundle()["resources"]["dashboards"]["retail_dashboard"]
+    definition = bundle()
+    dashboard = definition["resources"]["dashboards"]["retail_dashboard"]
     assert dashboard["embed_credentials"] is False
-    assert sorted((p["group_name"], p["level"]) for p in dashboard["permissions"]) == sorted((g, "CAN_READ") for g in GROUPS)
+    assert dashboard["permissions"] == "${var.dashboard_readers}"
+    readers = definition["variables"]["dashboard_readers"]["default"]
+    assert sorted((p["group_name"], p["level"]) for p in readers) == sorted((g, "CAN_READ") for g in GROUPS)
 
 
 def test_functions_can_be_recreated():
