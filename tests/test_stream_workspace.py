@@ -53,7 +53,7 @@ def test_the_stream_pipeline_is_continuous_serverless_and_runs_as_the_service_pr
     assert pipeline["continuous"] is True and pipeline["serverless"] is True
     assert pipeline["run_as"] == {"service_principal_name": "${var.stream_service_principal}"}
     assert "default" not in BUNDLE["variables"]["stream_service_principal"]
-    assert [lib["file"]["path"] for lib in pipeline["libraries"]] == ["../src/pipeline/retail_stream_pipeline.py"]
+    assert [lib["notebook"]["path"] for lib in pipeline["libraries"]] == ["../src/pipeline/retail_stream_pipeline.py"]
 
 
 def test_the_pipeline_dependency_is_the_pinned_client():

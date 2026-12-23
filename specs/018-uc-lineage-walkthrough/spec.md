@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft
+**Status**: Completed (2026-12-23), workspace gates pending
 
 **Input**: User description: "F17. Unity Catalog lineage walkthrough" (full text: `docs/plan.md`, section F17, and its Free Edition smoke test in the same file).
 
