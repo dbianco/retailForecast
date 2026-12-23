@@ -132,7 +132,7 @@ Single project at the repository root: runtime code in `src/`, tests in `tests/`
 **Independent Test**: With secrets set, a trusted PR passes `bundle-validate`; pointing `databricks.yml` at a non-existent SQL file fails it; deleting the secret fails it with "Bundle validation credentials are missing"; logs show only `***` (quickstart §6).
 
 - [X] T024 [US3] Rewrite the `bundle-validate` job in `.github/workflows/ci.yml` per contracts/ci-checks.md "Check `bundle-validate`" and research R10/R12: add `name: bundle-validate`; remove the job-level `if` and `environment: databricks-validate`; keep `actions/checkout` with `persist-credentials: false` and add `# v7.0.1`; keep `databricks/setup-cli` pinned by SHA with `version: 1.32.0` and add its version comment; keep `timeout-minutes: 5` (`data-model.md` §3 `Check.name`, `Check.timeout`)
-- [X] T025 [US3] Add the trust-gate step as the first step after checkout in the `bundle-validate` job in `.github/workflows/ci.yml`: when `github.event_name == 'pull_request'` and (`github.event.pull_request.head.repo.full_name != github.repository` or `github.actor` ends with `[bot]`), write the exact message from contracts/ci-checks.md Step 1 to `$GITHUB_STEP_SUMMARY` and as `::error::`, then `exit 1`; pass the event values through step `env`, not inline `${{ }}` in the script, to avoid script injection. `push` and `workflow_dispatch` are trusted (plan-review warning 2); any `[bot]` actor is untrusted
+- [X] T025 [US3] After checkout, reject fork PRs, PRs whose author type is Bot and any event whose actor ends in [bot]. Pass event values through step environment variables. Report the contract error in the step summary and log and exit 1 before credential access. Human pushes to main and nsandrin-clean and authorized human manual runs are trusted.
   - Evidence: the step script extracted from the YAML and run with bash: `pull_request` same repo → exit 0; fork head → exit 1 with the contract message; `dependabot[bot]` → exit 1; `push` / `workflow_dispatch` by a user → exit 0; `github-actions[bot]` push → exit 1.
 - [X] T026 [US3] Add the credential-guard step in the `bundle-validate` job in `.github/workflows/ci.yml` with `DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}` and `DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}` as step `env` only (`data-model.md` §4 `DATABRICKS_HOST`, `DATABRICKS_TOKEN`); if either is empty, print `::error::Bundle validation credentials are missing: set repository secrets DATABRICKS_HOST and DATABRICKS_TOKEN` and `exit 1`; never echo either value and never use `set -x` (FR-009, FR-010)
   - Evidence: guard script run with bash: empty/empty, empty/set, set/empty → exit 1 with the exact message; set/set → exit 0.
@@ -239,6 +239,8 @@ Task: "Update tests/test_generator.py with no-overlap and data/ checks (T015)"
 ---
 
 ## Branch verification
+
+[Run 51326163419](https://github.com/dbianco/retailForecast/actions/runs/51326163419) passed lint, test and bundle-validate on 05258be after the workflow corrections. Both preliminary round-two reviews passed for this commit. This push did not test the fork or bot rejection paths or merge enforcement. Keep push access restricted to trusted contributors because this branch runs credentialed validation.
 
 [Run 51325364561](https://github.com/dbianco/retailForecast/actions/runs/51325364561) passed lint, test and bundle validation on ccb4eb5. The direct push trigger is intentional for this exercise.
 
