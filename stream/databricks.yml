@@ -46,7 +46,7 @@ resources:
       # Added to sys.path, so the pipeline imports the shared modules
       root_path: ../src
       libraries:
-        - file:
+        - notebook:
             path: ../src/pipeline/retail_stream_pipeline.py
       environment:
         dependencies:
