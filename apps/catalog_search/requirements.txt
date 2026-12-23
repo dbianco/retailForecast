@@ -1,0 +1,6 @@
+streamlit==1.69.0
+databricks-sql-connector==4.11.0
+databricks-sdk==0.179.0
+numpy
+# unpinned: smoke test NOT RUN (gates.md U1)
+databricks-vectorsearch

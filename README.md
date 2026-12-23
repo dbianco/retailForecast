@@ -596,6 +596,30 @@ It publishes a day, stops the consumer (`pkill -f src/01b_stream_ingest.py`), pu
 
 Stop it with `docker compose -f observability/local/compose.yml down`. If the Kafka topic was lost (`docker compose -f docker-compose.kafka.yml down`, or the broker container was recreated), run `make f12-reset` before `make f12-local`. On a Linux engine set `ADAPTER_METRICS_ADDRESS` and `KAFKA_DOCKER_BIND` to the Docker bridge address (not tested).
 
+## Ask the catalog (F15)
+
+A search box over the 40 products: type "productos para desayuno" and see the ten best matches with a score and a "why?" expander. **Nothing in this section has run in a workspace**; [gates](specs/015-vector-search-catalog/gates.md) lists what is unverified, and whether Free Edition offers managed Vector Search at all is open.
+
+Each product becomes one text, `product name + category + description` (the sample data has no description yet, so name and category), built by the marked SELECT in `src/07_catalog_documents.sql`. Only those fields are searched: words about margin, price or region filter nothing.
+
+There are three paths, chosen by `CATALOG_SEARCH_MODE` in `apps/catalog_search/.env`:
+
+| Mode | What answers | Needs |
+| --- | --- | --- |
+| `offline` (default) | A word-overlap demo over `data/products/products.csv`. Labelled "offline demo (word overlap, not semantic)" on screen; it shows the app and its rules, not meaning-based search, and it never answers a gate. | nothing |
+| `index` | The managed Vector Search index `dim_product_catalog_index`, built from `dim_product_catalog` with managed embeddings. | Vector Search on the workspace, a named profile |
+| `fallback` | One vector per product in `dim_product_embedding` (made with `ai_query`), ranked by cosine similarity in memory. | an embedding endpoint, a SQL warehouse, a named profile |
+
+**Run order.** `src/05c_apply_access.sql` creates and grants the two new tables (run it with the access step as usual). Then run the notebook `src/07_catalog_vector_index.py` **by hand**, with the widget `mode=index` or `mode=fallback`; it is not a job task, so `retail_daily` never depends on it. Run `scripts/f15_smoke_test.py` first to learn whether the managed index works at all. Re-running either mode is safe.
+
+**Start the app.** `pip install -r apps/catalog_search/requirements.txt`, `cd apps/catalog_search`, `cp .env.example .env` (leave the mode at `offline` to try it without a workspace), `streamlit run app.py`. Never use the `DEFAULT` profile. In `index` and `fallback` modes the app queries with the signed-in user's own token.
+
+**What the fallback lacks.** It is a lesson about embeddings, not a Vector Search replacement: no managed index sync (re-run the notebook after the products change), no approximate retrieval (it compares the query with every vector), no filtering, no serving endpoint and no access-rule propagation.
+
+**Access rules.** The product tables are chain-wide, granted to the seven groups like `dim_product`. Whether row-level rules reach the search results has not been checked end to end as a non-admin user (gate V4), so nothing here says they do.
+
+**Things to know before relying on it.** (1) `05c` stops the `apply_access` task of `retail_daily` when `dim_product_catalog` has rows but not one per product in `dim_product` (it passes when the table is empty): if the product list changes, rerun `07_catalog_vector_index.py` before the next daily run. (2) In `fallback` mode the app sends the typed text to the SQL warehouse as a parameter of `ai_query`, so the warehouse's own query history may keep it; the app itself writes no log. (3) After `index.sync()` the notebook waits for the index to be ready at once, and whether the status flips to "not ready" fast enough for that wait to be meaningful has not been observed (gate U9).
+
 ## Files and next steps
 
 The code and data in this repository:
@@ -612,6 +636,7 @@ The code and data in this repository:
 | tests/test\_dashboard\_definition.py | CI check of the dashboard file and its consistency with the query file |
 | src/05\_stock\_cover.sql, src/05b\_low\_cover\_alert.sql | Notebook: views replenishment\_params and gold\_stock_cover; the low-cover alert query |
 | apps/forecast\_review/ | Forecast review and approval app (not yet a bundle resource) |
+| apps/catalog\_search/, src/07\_catalog\_vector\_index.py, src/07\_catalog\_documents.sql, src/catalog\_search\_lib.py, scripts/f15\_smoke\_test.py | Ask the catalog: Streamlit search app, notebook (index or fallback vectors), text rule, library and workspace smoke test (not run yet) |
 | src/06\_sync\_approvals.py, src/approval\_sync\_lib.py | Notebook and SQL: copy approved lines to gold\_forecast\_approved |
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
