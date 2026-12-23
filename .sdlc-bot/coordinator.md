@@ -100,7 +100,7 @@ orca orchestration send \
   --from $ORCA_TERMINAL_HANDLE \
   --type worker_done \
   --subject "SDLC pipeline F<n> paused: <stage> review ISSUES" \
-  --body "See specs/<nnn>-<slug>/reviews/<stage>-review.md. Fix and relaunch." \
+  --body "See specs/<nnn>-<slug>/reviews/<stage>-review.md. Fix, delete that file (its round stays in reviews/history/) and relaunch." \
   --task-id <your_task_id> \
   --dispatch-id <your_dispatch_id> \
   --outcome succeeded
@@ -138,5 +138,6 @@ Adjust the pattern to the real heading style after reading `docs/plan.md` once. 
 - One sub-worker at a time; serial pipeline.
 - Derive state from filesystem every wake-up.
 - Write only `specs/<nnn>-<slug>/reviews/*` via the reviewer sub-worker, nothing else yourself.
+- Read verdicts only from `reviews/<stage>-review.md`; `reviews/history/` holds every earlier round (`<stage>-review-r<N>.md`) and is never state.
 - Pipeline stops at tasks review PASS.
 - End your turn after dispatching. Let Orca wake you.
