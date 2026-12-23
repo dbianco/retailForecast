@@ -1,0 +1,4 @@
+# Every change to main needs the approval of the repository owner.
+# The ruleset "protect-main" sets require_code_owner_review, so only this
+# account's approval counts, whoever else has write access.
+* @dbianco
