@@ -718,6 +718,32 @@ There are three paths, chosen by `CATALOG_SEARCH_MODE` in `apps/catalog_search/.
 
 **Things to know before relying on it.** (1) `05c` stops the `apply_access` task of `retail_daily` when `dim_product_catalog` has rows but not one per product in `dim_product` (it passes when the table is empty): if the product list changes, rerun `07_catalog_vector_index.py` before the next daily run. (2) In `fallback` mode the app sends the typed text to the SQL warehouse as a parameter of `ai_query`, so the warehouse's own query history may keep it; the app itself writes no log. (3) After `index.sync()` the notebook waits for the index to be ready at once, and whether the status flips to "not ready" fast enough for that wait to be meaningful has not been observed (gate U9).
 
+## Reading lineage
+
+What would a change to one table affect? Unity Catalog records which object was read to write which other object, and by what. **Nothing in this section has run in a workspace**, and whether Free Edition offers the lineage record is unknown ([gates](specs/018-uc-lineage-walkthrough/gates.md)).
+
+**How to run it.** Import or open `src/10_lineage_walkthrough.sql`, attach a SQL warehouse and run its three queries: (a) everything downstream of `bronze_sales_stream`, (b) everything upstream of `gold_daily_sales` with what wrote each step, (c) the change impact of `dim_product`. It only reads the lineage record. The permission it needs exposes the lineage of the whole metastore, and an administrator has to grant it. Without the permission, follow the Catalog Explorer recipe. Both, and the smoke test to run first, are in [docs/lineage/README.md](docs/lineage/README.md).
+
+### What lineage covers and doesn't
+
+Lineage is per object and per run, never per row: nobody traces an individual sale. An empty result means "not recorded", never "nothing depends on this". The record keeps history for about a year, and it is lost when an object is renamed, so check when each step was last seen.
+
+Dashboards, Genie spaces and models are not guaranteed to appear, and nothing here is known to be recorded until a run shows it. The queries cannot tell a Genie space read apart from another read.
+
+**Real dependencies the record is expected to miss**, so check them by hand before a change: the forecast outputs (`gold_demand_forecast` and its history, `forecast_accuracy`, `gold_b2b_known_units`, `gold_b2b_quality`), `pos_forecast_features`, the registered models and, through the forecast, `gold_forecast_approved` (the approved lines of the forecast review app) and part of `gold_stock_cover`.
+
+### The Kafka boundary
+
+Lineage does not record automatically that the topic `retail.sales.line.v1` feeds `bronze_sales_stream`: a recorded chain begins no earlier than that table. The step is written down by hand next to the event contract, in [contracts/events/retail.sales.line.v1.md](contracts/events/retail.sales.line.v1.md). The stream does not feed `gold_daily_sales`: the gold tables are fed by the batch files only, and the stream table is read by the reconciliation views.
+
+### Streaming step and batch extract step
+
+Topic → `bronze_sales_stream` is a continuous consumer of an event contract: a schema change reaches it as soon as the producer publishes. Odoo → volume is a scheduled extract (`odoo/odoo_extract.py`, with a watermark) that pushes files in from outside. Neither source is recorded automatically: a recorded batch chain is expected to start at the file ingest, a stream chain at `bronze_sales_stream`.
+
+### Access modes
+
+The permission and the queries are the same in both modes. `open` mode has **no regional access control**. What differs for a walker: `dim_product` is granted to the seven retail groups (`enforced`) or to `account users` (`open`), and `dim_store` and `gold_daily_sales` rows are filtered only in `enforced`. In either mode `01c_stream_reconciliation.sql` grants to `retail-hq` first, so without that group it is expected to stop before creating a view, and query (a) is then empty; all seven groups are needed for it to create all four views.
+
 ## Files and next steps
 
 The code and data in this repository:
@@ -741,6 +767,7 @@ The code and data in this repository:
 | src/05\_access\_mode\_check.sql, src/05\_access\_control\_open.sql, src/05c\_apply\_access\_open.sql | Notebooks: open access mode (no regional access control, not run yet) |
 | src/09\_crm\_ai\_setup.sql, src/09b\_crm\_ai\_fill.py, src/09c\_crm\_ai\_grants.sql, src/09c\_crm\_ai\_grants\_open.sql, src/crm\_ai\_lib.py | AI on CRM notes: caches, settings and views, the fill and its logic, grants per access mode (not run yet) |
 | scripts/f16\_local\_demo.py, scripts/f16\_smoke\_test.py | Offline demo of the AI fill with canned answers; workspace smoke test of the model call (not run yet) |
+| src/10\_lineage\_walkthrough.sql, docs/lineage/, contracts/events/retail.sales.line.v1.md | Lineage walkthrough: three queries over the lineage record, the Catalog Explorer recipe and the manual Kafka step (not run yet) |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
 | src/08\_build\_feature\_table.py, src/08b\_publish\_online\_features.py, src/08c\_trigger\_serving\_refresh.py, src/serving\_lib.py | Serving feature table, online publish and endpoint deploy, daily trigger, and their logic (not run yet) |
 | serving/, scripts/f14\_setup.py, scripts/f14\_smoke\_test.py | Serving bundle, one-time admin setup and workspace smoke test (not run yet) |
