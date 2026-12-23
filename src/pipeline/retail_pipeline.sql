@@ -37,7 +37,7 @@ AS SELECT
   net_revenue,
   source_file,
   ingested_at
-FROM STREAM(bronze_sales);
+FROM STREAM (bronze_sales);
 
 CREATE OR REFRESH MATERIALIZED VIEW dim_store
 COMMENT 'Stores: location, region, format and size'
