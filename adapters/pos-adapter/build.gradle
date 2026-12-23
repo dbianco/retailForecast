@@ -15,6 +15,7 @@ repositories {
 }
 
 dependencies {
+    implementation project(':pos-adapter:forecast-client')
     implementation 'org.springframework.boot:spring-boot-starter'
     // The version comes from the Spring Boot BOM, not from the Confluent build the serializer declares.
     implementation 'org.apache.kafka:kafka-clients'
@@ -31,13 +32,16 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-def contract = rootProject.file('contracts/events/retail.sales.line.v1.avsc')
+def contracts = ['retail.sales.line.v1.avsc', 'retail.sales.forecast.v1.avsc']
+        .collect { rootProject.file("contracts/events/$it") }
 
 tasks.named('processResources') {
-    from(contract) { into 'contracts' }
+    from(contracts) { into 'contracts' }
 }
 
 tasks.named('test', Test) {
+    // A nested module's tests do not run with this task unless it says so.
+    dependsOn ':pos-adapter:forecast-client:test'
     useJUnitPlatform()
     workingDir = rootDir
     inputs.dir(rootProject.file('contracts'))

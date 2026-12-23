@@ -1,0 +1,13 @@
+{
+  "first_date": "2026-11-03",
+  "last_date": "2026-12-28",
+  "request": {"dataframe_records": [{"store_id": "S04", "product_id": "P001", "sale_date": "2026-12-05"}]},
+  "response": {"predictions": [{"forecast_units": 12.3, "p10": 7.0, "p90": 18.5}]},
+  "refusals": {
+    "missing_field": "missing field: product_id",
+    "bad_date": "sale_date must be YYYY-MM-DD, got '05/12/2026'",
+    "out_of_horizon": "feature date out of horizon: 2027-01-15 is not in 2026-11-03 to 2026-12-28",
+    "no_features": "no features for store_id, product_id, sale_date: S04, P001, 2026-12-05",
+    "schema_differs": "feature schema differs from training: missing lag_28"
+  }
+}

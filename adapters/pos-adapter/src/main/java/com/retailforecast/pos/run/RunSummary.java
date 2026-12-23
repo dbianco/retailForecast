@@ -13,9 +13,28 @@ public record RunSummary(
         LocalDate lastDateCompleted,
         long durationMs,
         Outcome outcome,
-        int exitCode) {
+        int exitCode,
+        Enrichment enrichment) {
 
     public enum Outcome {
         DONE, INTERRUPTED, FAILED
+    }
+
+    /** The counters of the forecast enrichment (F14b); the summary has none while the switch is off. */
+    public record Enrichment(
+            long forecastRequests,
+            long eventsPublished,
+            long eventsFailed,
+            long notEnrichedOutOfWindow,
+            long notEnrichedNoFeatures,
+            long notEnrichedUnreachable,
+            long notEnrichedAuth,
+            long notEnrichedRejected) {
+
+        /** Whether the run exits 1; lines outside the served window are expected and do not count. */
+        public boolean failed() {
+            return eventsFailed + notEnrichedNoFeatures + notEnrichedUnreachable + notEnrichedAuth
+                    + notEnrichedRejected > 0;
+        }
     }
 }

@@ -83,6 +83,42 @@ it on a dashboard: [`observability/local/README.md`](../../observability/local/R
 the signal to the Java process (`java -jar adapters/pos-adapter/build/libs/pos-adapter.jar`, built with
 `./gradlew :pos-adapter:bootJar`); a signal sent to Gradle does not reliably reach it.
 
+## Forecast events (F14b)
+
+With `ADAPTER_ENRICH_FORECAST=true` the adapter asks the forecast endpoint (F14) once per store, product and day, and
+publishes one [`retail.sales.forecast.v1`](../../contracts/events/retail.sales.forecast.v1.md) event per sale line, keyed
+by `basket_id`, beside the line event. The line events are the same with the switch on or off. Off (the default), nothing
+below is read and nothing changes. Only the local path against the stand-in has run
+([gates](../../specs/020-forecast-client/gates.md)); the walkthrough is in the
+[repository README](../../README.md#forecasts-on-the-event-stream-f14b).
+
+| Name | Default | Notes |
+| --- | --- | --- |
+| `ADAPTER_ENRICH_FORECAST` | `false` | `true` or `false`; anything else exits 2 |
+| `KAFKA_TOPIC_FORECAST` | `retail.sales.forecast.v1` | must differ from the sales topic |
+| `FORECAST_ENDPOINT_URL` | none | the full invocations URL; `https`, or `http` for this machine |
+| `FORECAST_ENDPOINT_TOKEN` | none | secret; required unless the host is this machine |
+
+**The numbers** are the forecast of a product in a store for a whole day, repeated on every matching line: never sum them
+over events. `forecast_source` is `standin` for an endpoint on this machine and `endpoint` for any other.
+
+**Limits.** Answers and refusals are cached in memory for 24 hours, so a redeploy during a run is not noticed. Delivery is
+best effort: not atomic with the line topic, and a replay repeats events. Temporary failures are retried for up to 180
+seconds; after one lookup ends without an answer, the rest of the run is published without forecasts (rerun the range).
+
+**Summary and exit codes.** The `Run summary` line also has `forecast_requests`, `forecast_events_published`,
+`forecast_events_failed` and `not_enriched_out_of_window`, `_no_features`, `_unreachable`, `_auth`, `_rejected`.
+
+| Situation | Code | Lines published |
+| --- | --- | --- |
+| all enriched, or only days outside the served window | 0 | all |
+| bad setting; forecast topic or subject missing; HTTP 401, 403 or 404 at the start | 2 | none |
+| a key without features, endpoint unreachable, token or request rejected, forecast events failed | 1 | all |
+
+When the line run itself fails, its code wins.
+
+`./gradlew :pos-adapter:printEvents --args='10 retail.sales.forecast.v1'` prints the second topic (local stack only).
+
 ## Change the contract
 
 The policy is `BACKWARD`: a new optional field (with a default) is allowed; a new required field, or any change of a
@@ -169,6 +205,21 @@ Two points are still unconfirmed and are settled on first use:
   admin. With no acceptable read-only role, do not publish to the cloud.
 - **Topic `WRITE` alone for an idempotent producer.** If publishing is refused for the cluster, add only
   `confluent kafka acl create --allow --service-account <sa-id> --operations idempotent-write --cluster-scope` and record it.
+
+### Forecast events (not run)
+
+Only for `ADAPTER_ENRICH_FORECAST=true`. The administrator creates the second topic, registers its schema and gives the
+adapter's keys two more rights: write on that topic and read on its subject.
+
+```bash
+confluent kafka topic create retail.sales.forecast.v1 --partitions 6
+confluent schema-registry schema create --subject retail.sales.forecast.v1-value \
+  --schema contracts/events/retail.sales.forecast.v1.avsc --type avro
+confluent schema-registry subject update retail.sales.forecast.v1-value --compatibility backward
+confluent kafka acl create --allow --service-account <sa-id> --operations write --topic retail.sales.forecast.v1
+confluent iam rbac role-binding create --principal User:<sa-id> --role DeveloperRead \
+  --resource Subject:retail.sales.forecast.v1-value --environment <env-id> --schema-registry-cluster <lsrc-id>
+```
 
 A later schema version: merge it to `main` (CI checks it), then the administrator registers it.
 

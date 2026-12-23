@@ -9,6 +9,8 @@ import org.apache.avro.Schema;
 public final class EventContract {
 
     public static final Schema SCHEMA = load("/contracts/retail.sales.line.v1.avsc");
+    /** The enriched event (F14b). */
+    public static final Schema FORECAST_SCHEMA = load("/contracts/retail.sales.forecast.v1.avsc");
 
     private EventContract() {
     }

@@ -66,7 +66,19 @@ public class EventPublisher {
         return config;
     }
 
-    static Map<String, Object> registryAuth(Settings settings) {
+    /**
+     * The second producer (F14b): the same delivery settings, its own client id and a bound on registry calls, so that
+     * a slow registry cannot hold the run. The line producer's settings are not touched.
+     */
+    public static Map<String, Object> forecastProducerConfig(Settings settings) {
+        Map<String, Object> config = new HashMap<>(producerConfig(settings));
+        config.put("client.id", "pos-adapter-forecast");
+        config.put("http.connect.timeout.ms", 5_000);
+        config.put("http.read.timeout.ms", 5_000);
+        return config;
+    }
+
+    public static Map<String, Object> registryAuth(Settings settings) {
         return Map.of("basic.auth.credentials.source", "USER_INFO",
                 "basic.auth.user.info", settings.schemaRegistryApiKey() + ":" + settings.schemaRegistryApiSecret());
     }

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
@@ -14,6 +15,7 @@ import java.util.function.Supplier;
 import com.retailforecast.pos.AdapterProperties.Settings;
 import com.retailforecast.pos.basket.BasketBuilder;
 import com.retailforecast.pos.basket.SalesLine;
+import com.retailforecast.pos.enrich.ForecastEnrichment;
 import com.retailforecast.pos.publish.EventPublisher;
 import com.retailforecast.pos.publish.RateLimiter;
 import com.retailforecast.pos.publish.Sleeper;
@@ -31,6 +33,7 @@ public class BackfillRunner {
     private static final Duration RETRY_DELAY = Duration.ofSeconds(2);
     private static final Duration ACK_POLL = Duration.ofMillis(100);
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration ENRICHED_CLOSE_TIMEOUT = Duration.ofSeconds(8);
 
     /** Throws when the broker, the registry or the credentials are not usable. */
     @FunctionalInterface
@@ -46,6 +49,8 @@ public class BackfillRunner {
     private final LongSupplier nanos;
     private final Sleeper sleeper;
     private final Consumer<EventPublisher> publisherListener;
+    private final Supplier<ForecastEnrichment> enrichments;
+    private final Consumer<BooleanSupplier> forecastPreflight;
 
     public BackfillRunner(Settings settings, Supplier<Producer<String, GenericRecord>> producers,
             Preflight preflight, BooleanSupplier stopRequested, LongSupplier nanos, Sleeper sleeper) {
@@ -56,6 +61,17 @@ public class BackfillRunner {
     public BackfillRunner(Settings settings, Supplier<Producer<String, GenericRecord>> producers,
             Preflight preflight, BooleanSupplier stopRequested, LongSupplier nanos, Sleeper sleeper,
             Consumer<EventPublisher> publisherListener) {
+        this(settings, producers, preflight, stopRequested, nanos, sleeper, publisherListener,
+                () -> ForecastEnrichment.NONE, stop -> { });
+    }
+
+    /** With forecast enrichment (F14b): {@code forecastPreflight} runs after the preflight of the lines. */
+    public BackfillRunner(Settings settings, Supplier<Producer<String, GenericRecord>> producers,
+            Preflight preflight, BooleanSupplier stopRequested, LongSupplier nanos, Sleeper sleeper,
+            Consumer<EventPublisher> publisherListener, Supplier<ForecastEnrichment> enrichments,
+            Consumer<BooleanSupplier> forecastPreflight) {
+        this.enrichments = enrichments;
+        this.forecastPreflight = forecastPreflight;
         this.publisherListener = publisherListener;
         this.settings = settings;
         this.producers = producers;
@@ -70,17 +86,19 @@ public class BackfillRunner {
         var counters = new SalesCsvReader.Counters();
         var sentDays = new TreeSet<LocalDate>();
         EventPublisher publisher = null;
+        ForecastEnrichment enrichment = ForecastEnrichment.NONE;
         Throwable failure = null;
         try {
             log.info("State: preflight");
             Producer<String, GenericRecord> producer = producers.get();
             publisher = new EventPublisher(producer, settings.topic());
             publisherListener.accept(publisher);
+            enrichment = enrichments.get();
             if (preflight(producer)) {
                 log.info("State: publishing {} to {}", settings.from(), settings.to());
-                publish(publisher, counters, sentDays);
+                publish(publisher, enrichment, counters, sentDays);
                 log.info("State: draining");
-                while (publisher.outstanding() > 0 && publisher.firstError().isEmpty()
+                while ((publisher.outstanding() > 0 || enrichment.outstanding() > 0) && publisher.firstError().isEmpty()
                         && !stopRequested.getAsBoolean()) {
                     sleeper.sleep(ACK_POLL);
                 }
@@ -97,11 +115,14 @@ public class BackfillRunner {
         long unacknowledged = 0;
         LocalDate lastDay = null;
         if (publisher != null) {
+            // At the same time, so that the two time limits do not add up past the shutdown limit.
+            Thread enrichedClose = closeInBackground(enrichment);
             try {
                 publisher.close(CLOSE_TIMEOUT);
             } catch (RuntimeException e) {
                 failure = failure == null ? e : failure;
             }
+            join(enrichedClose);
             failure = failure == null ? publisher.firstError().orElse(null) : failure;
             published = publisher.acknowledged();
             failed = publisher.failed();
@@ -126,9 +147,19 @@ public class BackfillRunner {
         if (failure != null) {
             log.error("Run failed: {}", settings.redact(Failures.describe(failure)));
         }
+        enrichment.firstError().ifPresent(error -> log.error("Forecast events stopped: {}",
+                settings.redact(Failures.describe(error))));
+        RunSummary.Enrichment enriched = enrichment.counts().orElse(null);
+        if (enriched != null && enriched.failed() && exitCode == 0) {
+            exitCode = 1;
+            outcome = outcome == RunSummary.Outcome.DONE ? RunSummary.Outcome.FAILED : outcome;
+        }
+        if (enriched != null && enriched.notEnrichedAuth() > 0) {
+            log.error("Some lines have no forecast because the forecast token was rejected or has expired");
+        }
         var summary = new RunSummary(counters.rowsRead(), counters.skippedNoStore(),
                 counters.skippedNegativeUnits(), counters.zeroUnits(), published, failed, lastDay,
-                Duration.ofNanos(nanos.getAsLong() - start).toMillis(), outcome, exitCode);
+                Duration.ofNanos(nanos.getAsLong() - start).toMillis(), outcome, exitCode, enriched);
         log(summary, unacknowledged);
         return summary;
     }
@@ -138,6 +169,7 @@ public class BackfillRunner {
         for (int attempt = 1; !stopRequested.getAsBoolean(); attempt++) {
             try {
                 preflight.check(producer);
+                forecastPreflight.accept(stopRequested);
                 return true;
             } catch (RuntimeException e) {
                 if (Failures.exitCode(e) == 2 || attempt == PREFLIGHT_ATTEMPTS) {
@@ -151,8 +183,8 @@ public class BackfillRunner {
         return false;
     }
 
-    private void publish(EventPublisher publisher, SalesCsvReader.Counters counters, TreeSet<LocalDate> sentDays)
-            throws InterruptedException {
+    private void publish(EventPublisher publisher, ForecastEnrichment enrichment, SalesCsvReader.Counters counters,
+            TreeSet<LocalDate> sentDays) throws InterruptedException {
         var reader = new SalesCsvReader(settings.dataDir());
         var builder = new BasketBuilder(settings.seed());
         var limiter = new RateLimiter(settings.ratePerSecond(), nanos, sleeper);
@@ -160,28 +192,62 @@ public class BackfillRunner {
             if (stopRequested.getAsBoolean()) {
                 return;
             }
-            LocalDate day = null;
-            for (SalesLine line : builder.build(
-                    reader.readMonth(month, settings.from(), settings.to(), counters))) {
-                LocalDate lineDay = LocalDate.ofInstant(line.eventTs(), ZoneOffset.UTC);
-                if (day != null && !day.equals(lineDay)) {
-                    sentDays.add(day);
+            List<SalesLine> lines = builder.build(reader.readMonth(month, settings.from(), settings.to(), counters));
+            // The lines are ordered by date, so each day is one stretch of the list.
+            for (int start = 0, end; start < lines.size(); start = end) {
+                LocalDate day = day(lines.get(start));
+                for (end = start + 1; end < lines.size() && day(lines.get(end)).equals(day); end++) {
+                    // find the end of the day
                 }
-                day = lineDay;
-                limiter.acquire(stopRequested);
                 if (stopRequested.getAsBoolean()) {
                     return;
                 }
-                publisher.publish(line);
-            }
-            if (day != null) {
+                List<SalesLine> dayLines = lines.subList(start, end);
+                enrichment.lookUpDay(dayLines, stopRequested);
+                for (SalesLine line : dayLines) {
+                    limiter.acquire(stopRequested);
+                    if (stopRequested.getAsBoolean()) {
+                        return;
+                    }
+                    publisher.publish(line);
+                    // That send may have blocked: a second blocking one would pass the shutdown limit.
+                    // Not a return: the day still counts when this was its last line.
+                    if (!stopRequested.getAsBoolean()) {
+                        enrichment.publish(line);
+                    }
+                }
                 sentDays.add(day);
             }
         }
     }
 
+    private static LocalDate day(SalesLine line) {
+        return LocalDate.ofInstant(line.eventTs(), ZoneOffset.UTC);
+    }
+
+    private Thread closeInBackground(ForecastEnrichment enrichment) {
+        var thread = new Thread(() -> {
+            try {
+                enrichment.close(ENRICHED_CLOSE_TIMEOUT);
+            } catch (RuntimeException e) {
+                // What was not delivered is counted as failed.
+                log.warn("Closing the forecast producer failed: {}", settings.redact(Failures.describe(e)));
+            }
+        }, "forecast-close");
+        thread.start();
+        return thread;
+    }
+
+    private static void join(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void log(RunSummary summary, long unacknowledged) {
-        log.atInfo()
+        var event = log.atInfo()
                 .addKeyValue("rows_read", summary.rowsRead())
                 .addKeyValue("skipped_no_store", summary.skippedNoStore())
                 .addKeyValue("skipped_negative_units", summary.skippedNegativeUnits())
@@ -192,7 +258,18 @@ public class BackfillRunner {
                 .addKeyValue("last_date_completed", String.valueOf(summary.lastDateCompleted()))
                 .addKeyValue("duration_ms", summary.durationMs())
                 .addKeyValue("outcome", summary.outcome().name().toLowerCase(java.util.Locale.ROOT))
-                .addKeyValue("exit_code", summary.exitCode())
-                .log("Run summary");
+                .addKeyValue("exit_code", summary.exitCode());
+        RunSummary.Enrichment enriched = summary.enrichment();
+        if (enriched != null) {
+            event = event.addKeyValue("forecast_requests", enriched.forecastRequests())
+                    .addKeyValue("forecast_events_published", enriched.eventsPublished())
+                    .addKeyValue("forecast_events_failed", enriched.eventsFailed())
+                    .addKeyValue("not_enriched_out_of_window", enriched.notEnrichedOutOfWindow())
+                    .addKeyValue("not_enriched_no_features", enriched.notEnrichedNoFeatures())
+                    .addKeyValue("not_enriched_unreachable", enriched.notEnrichedUnreachable())
+                    .addKeyValue("not_enriched_auth", enriched.notEnrichedAuth())
+                    .addKeyValue("not_enriched_rejected", enriched.notEnrichedRejected());
+        }
+        event.log("Run summary");
     }
 }

@@ -1,0 +1,10 @@
+# Forecast prediction demo (F14b). streamlit 1.69.0 needs Python 3.11 or newer.
+streamlit==1.69.0
+# The stand-in runs src/serving_lib.py; same pins as requirements-test.txt
+pandas==2.3.3
+numpy==2.0.2
+scikit-learn==1.6.1
+requests==2.32.5
+# Feature row from a workspace only; same pins as apps/catalog_search/requirements.txt
+databricks-sql-connector==4.11.0
+databricks-sdk==0.179.0

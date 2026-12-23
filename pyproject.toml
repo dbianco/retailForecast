@@ -1,18 +1,18 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "odoo", "apps/forecast_review", "apps/catalog_search", "observability/local", "observability/local/exporters",
-              "observability/local/receiver", "scripts"]
+              "observability/local/receiver", "scripts", "apps/forecast_demo"]
 
 [tool.coverage.run]
-source = ["odoo", "apps/forecast_review", "apps/catalog_search"]
-omit = ["odoo/seed_odoo_crm.py", "apps/forecast_review/app.py", "apps/catalog_search/app.py"]
+source = ["odoo", "apps/forecast_review", "apps/catalog_search", "apps/forecast_demo"]
+omit = ["odoo/seed_odoo_crm.py", "apps/forecast_review/app.py", "apps/catalog_search/app.py", "apps/forecast_demo/app.py"]
 
 [tool.ruff]
 line-length = 130
 target-version = "py39"  # the code also runs locally on Python 3.9
 # Directories whose modules are imported side by side by scripts and notebooks
 src = ["src", "odoo", "apps/forecast_review", "apps/catalog_search", "observability/local", "observability/local/exporters",
-       "observability/local/receiver", "scripts"]
+       "observability/local/receiver", "scripts", "apps/forecast_demo"]
 extend-exclude = ["data", "extract"]
 # Names Databricks injects into notebooks
 builtins = ["dbutils", "spark", "display"]

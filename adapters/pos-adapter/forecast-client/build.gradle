@@ -1,0 +1,36 @@
+// Client of the F14 forecast endpoint (F14b). A plain library: no Spring context and no Kafka.
+plugins {
+    id 'java-library'
+}
+
+group = 'com.retailforecast'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Only the version list of Spring Boot, so Jackson matches the adapter's.
+    implementation platform('org.springframework.boot:spring-boot-dependencies:3.5.16')
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.assertj:assertj-core'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    workingDir = rootDir
+    // The fixture that ties the client to the Python contract (src/serving_lib.py).
+    inputs.file(rootProject.file('tests/fixtures/forecast_endpoint_contract.json'))
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+    }
+}

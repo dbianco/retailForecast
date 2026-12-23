@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
+import com.retailforecast.forecast.EndpointUrl;
 import com.retailforecast.pos.source.SalesCsvReader;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -35,7 +36,11 @@ public record AdapterProperties(
         String schemaRegistryApiSecret,
         String metricsPort,
         String metricsAddress,
-        String metricsLingerSeconds) {
+        String metricsLingerSeconds,
+        String enrichForecast,
+        String topicForecast,
+        String forecastEndpointUrl,
+        String forecastEndpointToken) {
 
     private static final Set<String> LOCAL_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]");
 
@@ -56,13 +61,14 @@ public record AdapterProperties(
             String schemaRegistryApiSecret,
             int metricsPort,
             String metricsAddress,
-            Duration metricsLinger) {
+            Duration metricsLinger,
+            Enrichment enrichment) {
 
         /** Removes every credential from a text that is about to be logged. */
         public String redact(String text) {
             String result = String.valueOf(text);
             for (String secret : Arrays.asList(kafkaApiKey, kafkaApiSecret, schemaRegistryApiKey,
-                    schemaRegistryApiSecret)) {
+                    schemaRegistryApiSecret, enrichment == null ? null : enrichment.endpoint().token())) {
                 if (secret != null) {
                     result = result.replace(secret, "***");
                 }
@@ -75,6 +81,10 @@ public record AdapterProperties(
             return "Settings[seed=%d, ratePerSecond=%d, from=%s, to=%s, topic=%s, cloud=%s]"
                     .formatted(seed, ratePerSecond, from, to, topic, cloud);
         }
+    }
+
+    /** Present only when {@code ADAPTER_ENRICH_FORECAST} is {@code true}. */
+    public record Enrichment(String topic, EndpointUrl endpoint) {
     }
 
     @Override
@@ -125,10 +135,31 @@ public record AdapterProperties(
                     "ADAPTER_METRICS_ADDRESS must be an IPv4/IPv6 literal or a host label (letters, digits, dot, hyphen): "
                             + resolvedAddress);
         }
-        return new Settings(parsedSeed, rate, from, to, directory, servers, or(topic, "retail.sales.line.v1"),
+        String salesTopic = or(topic, "retail.sales.line.v1");
+        return new Settings(parsedSeed, rate, from, to, directory, servers, salesTopic,
                 registry, cloud, cloud ? kafkaApiKey : null, cloud ? kafkaApiSecret : null,
                 cloud ? schemaRegistryApiKey : null, cloud ? schemaRegistryApiSecret : null,
-                (int) port, resolvedAddress, Duration.ofSeconds(linger));
+                (int) port, resolvedAddress, Duration.ofSeconds(linger), enrichment(salesTopic));
+    }
+
+    /** The settings of the forecast enrichment (F14b); nothing of them is read while the switch is off. */
+    private Enrichment enrichment(String salesTopic) {
+        String enabled = or(enrichForecast, "false");
+        if (enabled.equals("false")) {
+            return null;
+        }
+        if (!enabled.equals("true")) {
+            throw new ConfigurationException("ADAPTER_ENRICH_FORECAST must be true or false");
+        }
+        String forecastTopic = or(topicForecast, "retail.sales.forecast.v1");
+        if (forecastTopic.equals(salesTopic)) {
+            throw new ConfigurationException("KAFKA_TOPIC_FORECAST must differ from the sales topic");
+        }
+        try {
+            return new Enrichment(forecastTopic, EndpointUrl.parse(forecastEndpointUrl, forecastEndpointToken));
+        } catch (IllegalArgumentException e) {
+            throw new ConfigurationException(e.getMessage());
+        }
     }
 
     private static boolean isValidHostAddress(String value) {
