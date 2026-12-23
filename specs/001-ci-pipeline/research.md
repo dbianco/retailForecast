@@ -12,7 +12,7 @@ Starting point: commit `caf26d8` on this branch already holds a first version of
 
 - **Decision**: GitHub Actions, one workflow `.github/workflows/ci.yml` with three jobs whose names are the required checks: `lint`, `test`, `bundle-validate`. Triggers: `pull_request` targeting `main` (types `opened`, `synchronize`, `reopened`), plus `workflow_dispatch` for manual re-runs. A `concurrency` group per PR with `cancel-in-progress: true`. Workflow-level `permissions: contents: read`.
 - **Rationale**: FR-001 and FR-011. The repository is on GitHub, and branch protection can require jobs by name. Separate jobs run in parallel, so total time is about the slowest job, not the sum (SC-002).
-- **Change from `caf26d8`**: the triggers currently list extra branches (`dbianco`, `nsandrin-clean`, `feature/F1-nsandrin-ci`) and `push` events. Cut these down to PRs into `main` plus `workflow_dispatch`, so check results stay unambiguous.
+- **Branch coverage**. Direct pushes to main and nsandrin-clean also run all three checks.
 - **Alternatives considered**: one job with three steps (rejected because a developer can't see which check failed: FR-011); a reusable workflow per check (more indirection than three small jobs need).
 
 ## R2. Python version
@@ -85,7 +85,7 @@ Starting point: commit `caf26d8` on this branch already holds a first version of
   - Before validating, a guard step fails with `::error::Bundle validation credentials are missing: set repository secrets DATABRICKS_HOST and DATABRICKS_TOKEN` if either is empty.
   - Run `databricks bundle validate --target dev`. A rejected token makes the CLI exit non-zero with an auth error, which fails the check.
   - GitHub masks secret values in logs. No `set -x`, and secret values are never echoed.
-- **Token scope**: a personal access token (or a service principal's OAuth M2M secret, where the workspace offers it) for a dedicated, least-privileged user. `bundle validate` only reads workspace metadata. Workspace PATs can't be scoped to read-only, so least privilege comes from the identity's permissions (no admin; `CAN_VIEW` on the workspace folder). Rotate every 90 days. `CONTRIBUTING.md` documents this.
+- **Token scope**. Use a dedicated non-admin identity with permission to create its own bundle directory. CLI 1.32.0 can issue a POST to workspace/mkdirs during validation. A workspace:read token returned HTTP 403. Restrict workspace write access to what validation needs and rotate the token before expiry.
 - **Change from `caf26d8`**: drop `environment: databricks-validate` (the spec says repository secrets, and an environment with protection rules would add a manual wait); replace the bare `exit 1` with the explicit error message; add `--target dev`; pin `setup-cli` with a version comment.
 - **Alternatives considered**: GitHub OIDC to Databricks workload identity federation (best practice on full workspaces, but needs account-console access that Free Edition doesn't have); committing a `.databrickscfg` (forbidden).
 

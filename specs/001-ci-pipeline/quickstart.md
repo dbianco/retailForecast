@@ -59,11 +59,11 @@ On a scratch branch, push one commit adding `import os` (unused) to `src/forecas
 
 ## 6. Bundle validation with secrets (US3)
 
-1. Maintainer: create a token for a dedicated non-admin user (90-day lifetime). Add repository secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` (Settings → Secrets and variables → Actions).
+1. Follow the credential setup in [CONTRIBUTING.md](../../CONTRIBUTING.md). Test credential failures in an isolated test repository only.
 2. Re-run the step 4 PR. **Expected**: `bundle-validate` passes.
 3. On a scratch branch, change `./src/pipeline/retail_pipeline.sql` in `databricks.yml` to a path that doesn't exist. **Expected**: `bundle-validate` fails. Restore it, and it passes again.
-4. Temporarily set `DATABRICKS_TOKEN` to an invalid value and re-run. **Expected**: the check fails with the CLI's authentication error. Then delete the secret and re-run. **Expected**: the check fails with "Bundle validation credentials are missing". Restore the real secret.
-5. Search the logs of these runs for the token value and the host. **Expected**: only `***` appears. `git grep -n "dapi"` finds nothing in the repository (SC-005).
+4. In the isolated test repository, use a dummy invalid token and expect an authentication failure. Repeat with the token absent and expect the missing credentials error. Never replace or delete shared secrets for testing.
+5. Inspect logs for unmasked credentials without printing or pasting secret values. Check tracked files for accidental credentials.
 
 ## 7. Fork PRs can't bypass the gate (edge case, research R12)
 

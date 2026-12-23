@@ -47,8 +47,8 @@ The job names are the required status-check names. **Renaming a job is a breakin
 
 Token guidance:
 
-- Create the token for a **dedicated, non-admin identity**, not a person's admin account. `bundle validate` only reads workspace metadata. A PAT can't be limited to read-only, so least privilege comes from the identity: no admin rights, and `CAN_VIEW` on the bundle's workspace folder.
-- Set a **90-day lifetime**. Rotate the token before it expires by creating a new one, updating the secret, and then revoking the old one. An expired or revoked token makes `bundle-validate` fail with the CLI's authentication error.
+- Use a dedicated non-admin identity with permission to create its own bundle directory. CLI 1.32.0 can issue a POST to workspace/mkdirs during validation. A workspace:read token returned HTTP 403. Restrict workspace write access to what validation needs and rotate the token before expiry.
+- Use a short lifetime (for example, 30 days). Rotate by replacing the GitHub secret, validating and revoking the old token.
 - The secrets reach only the bundle-validation steps, as step `env`. The workflow never echoes them, never uses `set -x`, and GitHub masks them in logs as `***`. Never commit a token or a `.databrickscfg` file.
 
 **Databricks Free Edition.** The bundle uses only serverless compute, so it is compatible with Free Edition. Before you make `bundle-validate` required, confirm that you can create a token there: User Settings → Developer → Access tokens. If that option is missing, point both secrets at a full (trial or paid) workspace instead. The workflow stays the same. Record the outcome in the pull request that enables the check.
@@ -65,7 +65,7 @@ Bundle validation credentials are missing: set repository secrets DATABRICKS_HOS
 
 The maintainer fix is to fetch the contributor's branch and push it to a branch in this repository, for example `git fetch <fork-url> <branch>:review/<name>` and then `git push origin review/<name>`. Then open a new pull request from that branch, or re-run the workflow with `workflow_dispatch`. `lint` and `test` still run on fork pull requests and report on their own.
 
-This replaces the wording in `specs/001-ci-pipeline/spec.md` (Edge Cases and Assumptions), where fork and bot pull requests "skip it visibly". A visible failure is used instead so the gate can't be bypassed (FR-012, research R12).
+Review all changes, including workflow changes, before moving any external contribution into a trusted branch.
 
 ## Branch protection on main
 

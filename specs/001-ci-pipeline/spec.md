@@ -77,7 +77,7 @@ A maintainer relies on `main` only receiving changes that passed every check: a 
 
 ### Edge Cases
 
-- A pull request from a fork (or an automated dependency-update bot) does not get access to repository secrets: the bundle validation step must not leak or require secrets there; it is skipped with a visible note, and the pull request needs validation from a trusted branch before merge.
+- Fork and bot pull requests must fail the bundle check with an explanation before accessing secrets. A maintainer must review the changes before validating them on a trusted branch.
 - The workspace is unreachable or the token has expired: bundle validation fails with a clear message and is re-runnable; tests and lint are unaffected and still report independently.
 - The target workspace is on Databricks Free Edition, which may not support personal access tokens for automation: this is a precondition a maintainer must confirm (see Assumptions); if not supported, a compatible workspace is used.
 - A test depends on the current date: the fixture and tests use fixed dates so results do not change from day to day.
@@ -128,6 +128,6 @@ A maintainer relies on `main` only receiving changes that passed every check: a 
 - The fixture dataset is separate from the committed sample data under `data/` and is only used by forecast library tests.
 - Configuring branch protection and repository secrets is a manual step done by a maintainer with admin rights; this feature documents the exact settings but cannot be fully verified from a branch alone.
 - The target Databricks workspace supports token-based authentication for automation. Free Edition support must be confirmed before enabling the bundle-validation check (per the plan's Free Edition check); if unsupported, a compatible workspace is used for validation.
-- Bundle validation runs only for pull requests from branches in this repository; fork and bot pull requests skip it visibly and require re-validation from a trusted branch.
+- Trusted runs include in-repository pull requests into main, pushes to main or nsandrin-clean, and authorized manual runs. Fork PRs and bot actors fail the trust check.
 - Existing lint findings in the current code are either fixed in behaviour-preserving ways or excluded with a documented rule, so the first run starts green.
 - Out of scope: deployment (`bundle deploy`), running the pipelines or jobs in the workspace, testing the Odoo scripts (covered by F2), and coverage thresholds.

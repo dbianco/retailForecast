@@ -137,8 +137,8 @@ Single project at the repository root: runtime code in `src/`, tests in `tests/`
 - [X] T026 [US3] Add the credential-guard step in the `bundle-validate` job in `.github/workflows/ci.yml` with `DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}` and `DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}` as step `env` only (`data-model.md` §4 `DATABRICKS_HOST`, `DATABRICKS_TOKEN`); if either is empty, print `::error::Bundle validation credentials are missing: set repository secrets DATABRICKS_HOST and DATABRICKS_TOKEN` and `exit 1`; never echo either value and never use `set -x` (FR-009, FR-010)
   - Evidence: guard script run with bash: empty/empty, empty/set, set/empty → exit 1 with the exact message; set/set → exit 0.
 - [X] T027 [US3] Add the validate step in the `bundle-validate` job in `.github/workflows/ci.yml`: same step-scoped secret `env` as T026, run `databricks bundle validate --target dev`; confirm `databricks.yml` defines a `dev` target and do not add `deploy` or `run` commands anywhere
-- [X] T028 [US3] Fill the "Bundle validation secrets" section of `CONTRIBUTING.md` per research R10/R11 and `data-model.md` §4 `DATABRICKS_HOST`, `DATABRICKS_TOKEN`: which secrets to create and where (Settings → Secrets and variables → Actions); token for a dedicated non-admin identity with `CAN_VIEW` on the bundle folder; 90-day lifetime and rotation; the Free Edition PAT precondition and the fallback to a full workspace; why fork and bot PRs fail and how a maintainer re-opens them from a branch in this repository
-- [ ] T029 [US3] (Maintainer, manual; pending — needs a Databricks PAT, repository secrets and a real PR) Confirm a PAT can be created in the target workspace (research R11), create the two repository secrets, then run quickstart §6 steps 2–5 and §7 on a trusted PR; record the Free Edition outcome and the results (pass, broken-path fail, invalid-token fail, missing-secret fail, logs masked) for the PR description
+- [X] T028 [US3] Fill the "Bundle validation secrets" section of `CONTRIBUTING.md` per research R10/R11 and `data-model.md` §4 `DATABRICKS_HOST`, `DATABRICKS_TOKEN`: which secrets to create and where (Settings → Secrets and variables → Actions); token for a dedicated non-admin identity with access to create its bundle directory; short lifetime and rotation; the Free Edition PAT precondition and the fallback to a full workspace; why fork and bot PRs fail and how a maintainer re-opens them from a branch in this repository
+- [ ] T029 [US3] (Maintainer, manual; pending — remaining PR and negative cases only) Confirm a PAT can be created in the target workspace (research R11), create the two repository secrets, then run quickstart §6 steps 2–5 and §7 on a trusted PR; record the Free Edition outcome and the results (pass, broken-path fail, invalid-token fail, missing-secret fail, logs masked) for the PR description
 
 **Checkpoint**: `bundle-validate` check is complete; it can never be satisfied by being skipped.
 
@@ -238,10 +238,16 @@ Task: "Update tests/test_generator.py with no-overlap and data/ checks (T015)"
 
 ---
 
+## Branch verification
+
+[GitHub Actions run 51323679743](https://github.com/dbianco/retailForecast/actions/runs/51323679743) tested commit ffcbcc2 on nsandrin-clean.
+
+- T029 (partial). GitHub supplied both secrets. Attempt 1 received HTTP 403 on workspace/mkdirs with workspace:read. After updating the token, attempt 2 passed bundle validation on Free Edition. Lint and tests also passed. No deployment ran.
+- The 403 is a scope failure. It does not cover invalid or missing credentials, broken paths, log masking or the fork gate. These checks remain open.
+- T031, T032 and T037 remain outside this branch-only run. The repository reported no required checks on main at verification time. No protection settings were changed and no PR was opened.
+
 ## Notes
 
 - Manual maintainer tasks (T029, T031) cannot be verified from a branch alone; their evidence goes in the PR description.
-- **Override of spec.md wording (plan-review warning 1, tasks-review warning 1)**: spec Edge Cases and Assumptions say fork/bot PRs "skip" bundle validation visibly. The implementation makes `bundle-validate` **fail** with an explanation instead, because a skipped required check counts as passing (FR-012, research R12). This is intended, not a defect; CONTRIBUTING.md "Bundle validation secrets" says the same.
-- **Override of research R1 (coordinator)**: the workflow also runs on `push` to `main` and `nsandrin-clean`. `workflow_dispatch` is kept and trusted by the trust gate.
 - Never write to `data/` from tests; never change behaviour in `src/` (FR-013).
 - Commit after each phase; keep job names `lint`, `test`, `bundle-validate` stable.

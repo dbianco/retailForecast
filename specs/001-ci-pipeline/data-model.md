@@ -118,9 +118,9 @@ The committed `data/` directory is never written to: the output goes to pytest's
 | Field | Storage | Rules |
 | --- | --- | --- |
 | `DATABRICKS_HOST` | GitHub repository secret | Workspace URL; not sensitive but kept with the token for simplicity |
-| `DATABRICKS_TOKEN` | GitHub repository secret | PAT for a dedicated non-admin identity, 90-day lifetime, rotated by a maintainer |
+| DATABRICKS_TOKEN | GitHub repository secret | Short-lived PAT for a dedicated non-admin identity with access to create its bundle directory |
 
 **Rules**
-- Exposed only as `env` to the `bundle-validate` validation step. It never appears in `with:` inputs, files, or `echo`.
+- Only the credential guard and validation steps receive these values through their environment. Never log them.
 - Not available to fork or bot PRs, which fail with an explanation (research R12).
-- Lifecycle: created → active → expiring (rotate before 90 days) → revoked. An expired or revoked token makes `bundle-validate` fail with the CLI's auth error.
+- Rotate before expiry and revoke retired credentials.
