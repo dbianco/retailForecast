@@ -3,7 +3,9 @@
 Grants are made object by object:
 
 - **Filtered objects** (every row below with a restriction, including `sales_metrics`): `SELECT` to `account users`. A user in none of the seven groups can query them and gets zero rows.
-- **Chain-wide objects** (the last row, FR-013): `SELECT` to the seven groups only.
+- **Chain-wide objects** (the rows marked chain-wide, FR-013): `SELECT` to the seven groups only.
+- **Filtered, seven groups only** (F14): the object has a row filter and `SELECT` goes to the seven groups, never to
+  `account users`.
 - `USE CATALOG` and `USE SCHEMA`: to `account users`.
 
 Nothing else is granted.
@@ -22,11 +24,22 @@ Nothing else is granted.
 | `forecast_accuracy` | notebook | region filter | `05c_apply_access.sql` |
 | `gold_b2b_known_units` | notebook | region filter | `05c_apply_access.sql` |
 | `gold_forecast_approved` | `05c`, filled by `06_sync_approvals.py` (F9) | region filter | `05c_apply_access.sql` |
+| `pos_forecast_features` | `05c`, filled by `08_build_feature_table.py` (F14) | region filter, seven groups only | `05c_apply_access.sql` |
 | `gold_stock_cover` | view | `WHERE retail_can_see_region(region)` | `05_stock_cover.sql` |
 | `sales_metrics` | metric view | through `gold_daily_sales` | none |
 | `dim_product`, `dim_promotion`, `gold_promo_lift`, `gold_b2b_quality`, `replenishment_params` | various | chain-wide (FR-013) | none |
+| `feature_build_log`, `feature_publish_log`, `feature_deploy_log` | `05c`, filled by F14 | chain-wide (FR-013) | none |
+| `v_feature_freshness` | view in `05c` (F14) | chain-wide (FR-013) | none |
 
 Also: `EXECUTE` is not granted on the functions unless G2 shows that querying needs it.
+
+## Service principals of F14
+
+Also outside the table. `pos_forecast_features` is granted to the scoring principal by `08b_publish_online_features.py`
+(`step=deploy`, run by the table's owner), and `scripts/f14_setup.py` grants the publisher principal `SELECT` on it and on
+`feature_build_log`, and `SELECT` and `MODIFY` on `feature_publish_log`. The scoring principal is in no `retail-*` group, so
+the row filter returns it no rows of the offline table. The online copy in Lakebase has no row filter
+(`specs/014-model-serving-feature-store/research.md` R9).
 
 ## On-demand stream views (F13)
 

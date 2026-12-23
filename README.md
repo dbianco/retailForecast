@@ -304,6 +304,93 @@ Daily error stays high because the synthetic sales carry deliberate day-to-day n
 
 *Backtest.* The notebook logs `wape_retail_only` and `wape_with_b2b` overall and for `no_contract_stores` and `contract_stores` (contracts known at the backtest cutoff). For stores without contracts the two are identical by construction, and the notebook asserts that no such row changes. For stores with contracts, WAPE gets worse in the sample, because the synthetic actuals contain no contract purchases while the forecast now includes them. The champion gate still uses the point model's retail WAPE only.
 
+## Scoring the forecast from outside Databricks
+
+F14 serves the demand forecast behind the endpoint `retail-demand-forecast`: you send a store, a product and a date, the server looks up the model inputs in an online feature store and answers with the forecast and its range. **Nothing in this section has run in a workspace**; `specs/014-model-serving-feature-store/gates.md` lists what is unverified, and whether Free Edition can do it at all is open.
+
+### Calling it
+
+Put the URL and a token in the root `.env` (never committed): `FORECAST_ENDPOINT_URL=https://<workspace>/serving-endpoints/retail-demand-forecast/invocations` and `FORECAST_ENDPOINT_TOKEN`. Only `retail-hq` and the scoring service principal may call the endpoint, and it is chain-wide: a caller can ask about any store.
+
+```bash
+FORECAST_ENDPOINT_URL=$(grep '^FORECAST_ENDPOINT_URL=' .env | cut -d= -f2-)
+FORECAST_ENDPOINT_TOKEN=$(grep '^FORECAST_ENDPOINT_TOKEN=' .env | cut -d= -f2-)
+curl -sS -X POST "$FORECAST_ENDPOINT_URL" \
+  -H "Authorization: Bearer $FORECAST_ENDPOINT_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"dataframe_records": [{"store_id": "S04", "product_id": "P001", "sale_date": "2026-12-05"}]}'
+# {"predictions": [{"forecast_units": ..., "p10": ..., "p90": ...}]}
+```
+
+A request has three string fields and nothing else. (Model Serving lets a caller override looked-up features; doing so changes only that caller's answer.) The server maps them to the table key by exact match:
+
+| Request field | Table key |
+| --- | --- |
+| `store_id` | `store_id` |
+| `product_id` | `product_id` |
+| `sale_date` (`YYYY-MM-DD`) | `feature_date` |
+
+**Dates accepted:** 56 days anchored on the last day with sales, not on today: the last 28 days with sales and the 28 days after them (with the committed sample data, 2026-11-03 to 2026-12-28). A future date answers the same numbers as `gold_demand_forecast`. A past date is **in-sample** (the champion was trained on it): it exercises the path and says nothing about accuracy, which stays in `forecast_accuracy`. The B2B line is not part of the answer.
+
+**Errors** (never with a number; a request with several records fails as a whole):
+
+| Case | Message starts with |
+| --- | --- |
+| missing field | the platform's schema error naming the field, or `missing field` |
+| bad date | `sale_date must be YYYY-MM-DD` |
+| outside the window | `feature date out of horizon` |
+| unknown store or product, or no row | `no features for store_id, product_id, sale_date` |
+| features differ from training | `feature schema differs from training` |
+| no or invalid token | HTTP 401 or 403 |
+
+**Cold start:** the endpoint scales to zero when idle. The first call after that is slow (target: under 10 s; a warm call under 2 s) and still succeeds; neither time is measured yet.
+
+**Freshness commitment:** the online features are at most one daily run behind. Each `retail_daily` run rebuilds the table, publishes it and moves the endpoint. Between the publish and the endpoint update, and for as long as a failed deploy is not repeated, the endpoint answers with the **previous window**: a date that has just left it answers `no features ...`, and one that has just entered it is rejected as out of horizon.
+
+### Is it current?
+
+```sql
+SELECT * FROM workspace.retail_demo.v_feature_freshness;
+```
+
+| Column | Meaning |
+| --- | --- |
+| `online_sales_date` | last sales day behind the published features; null if never published |
+| `offline_sales_date` | latest day of `silver_sales`, in the reader's own regions |
+| `lag_days` | days between the two |
+| `unpublished_builds` | table builds newer than the published one |
+| `endpoint_build_id` | build the endpoint was last verified against |
+| `endpoint_matches_online` | that build is the published one |
+| `is_current` | no lag, no unpublished build and the endpoint matches |
+
+The view reports the window the endpoint serves, **not the champion**: a champion promoted by hand is not seen until the next deploy. After a failed publish, do not rely on the online copy: rerun it (`databricks bundle run retail_serving_refresh` from `serving/`). Whether a half-finished snapshot keeps the previous rows is not verified.
+
+### Setting it up
+
+Prerequisites, made by hand once: a named CLI profile (never `DEFAULT`); the **Lakebase project**, which F14 shares with F9 and does not create (`databricks postgres create-project retail-demo --profile <name>`; Free Edition allows one per account); two service principals, a publisher that is a member of `retail-hq` and a scoring one in no `retail-*` group; and the groups of "Access control". Run `scripts/f14_smoke_test.py` in the workspace first: it says whether publish, lookup and serving work at all.
+
+One identity deploys both bundles and runs `retail_daily` (it owns the feature table, the logs and the champions):
+
+```bash
+pip install "databricks-sdk>=0.178"
+python scripts/f14_setup.py --profile <name> --phase pre --publisher-principal <app-id> --scoring-principal <app-id>
+databricks bundle deploy --profile <name> && databricks bundle run retail_daily --profile <name>
+python scripts/f14_setup.py --profile <name> --phase post --publisher-principal <app-id> --scoring-principal <app-id>
+cd serving
+export BUNDLE_VAR_publisher_service_principal=<app-id> BUNDLE_VAR_scoring_service_principal=<app-id>
+databricks bundle deploy --profile <name>
+databricks bundle run retail_serving_refresh --profile <name>   # or wait for the next retail_daily
+```
+
+After a change to the served model's own code in `src/08b_publish_online_features.py` (the pyfunc wrapper, its error mapping or the lookup definition; the three library files are covered by a hash and redeploy by themselves), start the refresh with `databricks bundle run retail_serving_refresh --params force=true` from `serving/`: the notebook is not a file the hash can read.
+
+The two `BUNDLE_VAR_*` variables have no defaults and the CLI does not keep values between commands, so keep them exported for every `databricks bundle` command in `serving/` (`deploy`, `run`, `destroy`); without them the command stops with "no value assigned to required variable".
+
+`retail_daily` ends with `build_feature_table` and `refresh_serving`. Without the `serving/` bundle the last one does nothing, so the daily demo needs no Lakebase project.
+
+**Changing the features.** The feature table is created once. After `FEATURES` in `forecast_lib.py` changes, drop `pos_forecast_features` and its online table (`w.feature_store.delete_online_table("workspace.feature_store.pos_forecast_features")`), add the column in `05c_apply_access.sql` (a test checks it), then run `retail_daily`. A recreated online table is a new object that has lost the endpoint's `SELECT` grant on it, so lookups would fail while the endpoint still shows Ready: finish with `databricks bundle run retail_serving_refresh --params force=true` (a new model version re-runs the permission setup), and the deploy ends with a real lookup that fails loudly if the grant is still missing. With `serving/` deployed, that run ends with `refresh_serving` failing once, because the publisher's `SELECT` grant went with the dropped table: this is expected. Run `scripts/f14_setup.py --phase post`, then `databricks bundle run retail_serving_refresh` from `serving/`.
+
+**Removing it.** Delete the endpoint, the model `demand_forecast_serving`, the online table, the publisher's Postgres role and schema `feature_store`, then `databricks bundle destroy` in `serving/`. **Never delete the Lakebase project**: F9's data lives in it.
+
 ## How to run it
 
 The whole example runs in about 45 minutes: Databricks Free Edition for the lakehouse, and Docker on a laptop for Odoo. Everything uses the catalog `workspace` that Free Edition creates. On a full workspace, replace it with a catalog you can write to.
@@ -529,6 +616,8 @@ The code and data in this repository:
 | src/04\_demand\_forecast.py | Notebook: backtest, MLflow, Unity Catalog registration, 28-day forecast |
 | src/05\_access\_control.sql, src/05c\_apply\_access.sql | Notebooks: row filter and mask functions; filters on notebook tables, completeness checks and grants |
 | src/forecast\_lib.py | Feature and model code, and the B2B contract-to-units helpers |
+| src/08\_build\_feature\_table.py, src/08b\_publish\_online\_features.py, src/08c\_trigger\_serving\_refresh.py, src/serving\_lib.py | Serving feature table, online publish and endpoint deploy, daily trigger, and their logic (not run yet) |
+| serving/, scripts/f14\_setup.py, scripts/f14\_smoke\_test.py | Serving bundle, one-time admin setup and workspace smoke test (not run yet) |
 | adapters/pos-adapter/ | Spring Boot point-of-sale adapter publishing sales line events to Kafka (Gradle, root `settings.gradle`) |
 | contracts/events/ | Canonical event contracts: Avro, with a JSON Schema copy |
 | docker-compose.kafka.yml | Local Kafka broker and schema registry |

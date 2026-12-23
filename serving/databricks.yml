@@ -1,0 +1,87 @@
+# F14: publishing the features online and serving the forecast, in its own bundle so the daily demo (../databricks.yml)
+# deploys without a service principal or a Lakebase project. **Not deployed or run yet.**
+#
+# Before deploying (README, "Scoring the forecast from outside Databricks"): the Lakebase project, the two service
+# principals, `scripts/f14_setup.py` in both phases and one `retail_daily` run. Deploy with the identity that deploys the
+# main bundle and runs `retail_daily`:
+#
+#   export BUNDLE_VAR_publisher_service_principal=<app-id> BUNDLE_VAR_scoring_service_principal=<app-id>
+#   databricks bundle deploy --profile <name>          # from this folder; keep the variables exported for `run` and `destroy`
+#
+# From then on every `retail_daily` run starts `retail_serving_refresh` and waits for it.
+
+bundle:
+  name: retail-serving
+
+# The notebooks and their libraries live beside the main bundle's, outside this folder.
+sync:
+  paths:
+    - ../src
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds the schema, as in the main bundle
+    default: workspace
+  schema:
+    description: Schema of the retail demo, as in the main bundle
+    default: retail_demo
+  lakebase_project:
+    description: The one Lakebase project of the account, shared with F9; this bundle does not create it
+    default: retail-demo
+  publisher_service_principal:
+    description: Application id of the service principal that publishes the features (a member of retail-hq)
+  scoring_service_principal:
+    description: Application id of the service principal allowed to call the endpoint (in no retail- group)
+
+resources:
+  jobs:
+    retail_publish_features:
+      name: retail-publish-features
+      run_as:
+        service_principal_name: ${var.publisher_service_principal}
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: publish
+          timeout_seconds: 1200
+          notebook_task:
+            notebook_path: ../src/08b_publish_online_features.py
+            base_parameters:
+              step: publish
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              lakebase_project: ${var.lakebase_project}
+
+    # Started by the task refresh_serving of retail_daily, which finds it by this tag
+    retail_serving_refresh:
+      name: retail-serving-refresh
+      tags:
+        retail_role: serving_refresh
+      max_concurrent_runs: 1
+      # Budget: publish up to 1200 s, then deploy: waiting for an update still running up to 600 s, the update itself up to
+      # 1200 s, and model logging in what is left. Below the 3600 s of the caller, `refresh_serving` in databricks.yml.
+      timeout_seconds: 3400
+      parameters:
+        - name: force
+          default: "false"   # "true" redeploys even when nothing differs: after a change to the served pyfunc in 08b
+      tasks:
+        - task_key: publish
+          run_job_task:
+            job_id: ${resources.jobs.retail_publish_features.id}
+        # No run_as: the identity that deployed the bundle, which owns the feature table and the champions
+        - task_key: deploy
+          depends_on:
+            - task_key: publish
+          notebook_task:
+            notebook_path: ../src/08b_publish_online_features.py
+            base_parameters:
+              step: deploy
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              lakebase_project: ${var.lakebase_project}
+              scoring_service_principal: ${var.scoring_service_principal}
+              force: "{{job.parameters.force}}"
+
+targets:
+  dev:
+    mode: development
+    default: true
