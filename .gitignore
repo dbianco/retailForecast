@@ -40,3 +40,10 @@ mlruns/
 
 # Claude Code per-workspace settings (may contain secrets)
 .claude/
+
+# Spec Kit: each developer generates the rest of .specify/ and the /speckit-* skills (in .claude/, ignored above) with
+# `specify init`, see docs/workflow.md. Only the project constitution is shared.
+.specify/*
+!.specify/memory/
+.specify/memory/*
+!.specify/memory/constitution.md

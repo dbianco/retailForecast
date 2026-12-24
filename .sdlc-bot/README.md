@@ -9,6 +9,24 @@ coordinators, each launched independently:
   for a feature whose doc pipeline has already PASSed, followed by **two
   code reviewers in parallel** — one Claude, one Codex.
 
+## Setup, once per checkout
+
+The bot drives Spec Kit (`/speckit-specify`, `/speckit-plan`, `/speckit-tasks`, `/speckit-implement`). The repository does **not**
+version Spec Kit: each developer installs the CLI and generates its files, so nobody is tied to a version.
+
+```bash
+uv tool install specify-cli        # the `specify` command (or follow Spec Kit's own install instructions)
+specify init --here --force --integration claude --script sh --ignore-agent-tools --non-interactive
+```
+
+This writes `.specify/` (templates, scripts) and the nine `/speckit-*` skills in `.claude/skills/`. All of it is git-ignored, except
+`.specify/memory/constitution.md`: the project's principles, which are shared and which `init --force` leaves untouched. Run it again
+after upgrading `specify` and read the diff of what changed before the next feature. It was last verified with `specify` 1.5.1
+(2026-12-24); the version is not pinned.
+
+The generated files are untracked, so a **new `git worktree` does not have them**: run the command in each worktree (or use
+`--worktree path:$PWD` from a checkout where you ran it). Each coordinator checks this first and stops with a clear message.
+
 Launch each from an Orca terminal pane (where `echo $ORCA_TERMINAL_HANDLE`
 returns a handle).
 
@@ -140,11 +158,15 @@ Things that stopped a run and how each was resolved.
   (`[hooks.state."<source>:<event>:0:0"]`); opening `codex` once in the repository
   and choosing "Trust all and continue" keeps it until a plugin changes its hooks.
   Do not use `--dangerously-bypass-hook-trust` as a standing setting.
-- **A coordinator asks whether to hand-write `plan.md` and the other design
-  files**: `/speckit-plan` needs the spec-kit templates in `.specify/`, which are
-  not versioned (see "Validation status"). The answer used so far is to hand-write
-  `plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md` and
-  `tasks.md` modelled on an earlier spec, with no constitution check.
+- **A coordinator stops with "spec-kit not initialised"**, or asks whether to
+  hand-write `plan.md` and the other design files: the Spec Kit files are missing
+  in this checkout or worktree. Run the command in "Setup, once per checkout" and
+  relaunch. (Before that check existed, the answer used was to hand-write the
+  design files modelled on an earlier spec, with no constitution check.)
+- **The plan step reports an unfilled constitution** (`[PROJECT_NAME]`,
+  `[PRINCIPLE_1_NAME]`): `.specify/memory/constitution.md` was replaced by the
+  template, for example by `init` without `--force` in an empty checkout. Restore
+  it from git (`git checkout -- .specify/memory/constitution.md`).
 - **A coordinator asks what to do about steps that need a real workspace**:
   implement everything that can be tested locally, tick those tasks as
   `[X] ... NOT RUN`, and record each one in the spec's `gates.md`. Never choose a
@@ -174,6 +196,6 @@ spec status) is in [`docs/workflow.md`](../docs/workflow.md).
   specs on `dbianco` carry the three doc reviews and 19 carry implement
   reviews. Most reviews pass after one to five rounds; the rounds are in
   `reviews/history/` for the features reviewed after that folder existed.
-- **Known gap**: `.specify/` (spec-kit templates, scripts, constitution) is not
-  versioned, so `/speckit-plan` cannot run from a clean clone; see
-  "Troubleshooting".
+- Features up to F17 had `plan.md`, `research.md`, `data-model.md`, `contracts/`,
+  `quickstart.md` and `tasks.md` written by hand, because the Spec Kit templates were
+  not installed in that checkout. From now on run the setup above.
