@@ -10,13 +10,13 @@ filters on pipeline tables) included.
 | Gate | Check | Result |
 | --- | --- | --- |
 | G1 | the pinned model answers one classification and one three-row summary on Free Edition; calls and quota messages recorded | NOT RUN |
-| G2 | `modelParameters` and `failOnError` work on serverless; struct fields are `response` and `errorMessage` | NOT RUN |
-| G3 | the job identity may query the `system.ai` model service | NOT RUN |
-| G4 | setup SQL, row filters and `DELETE` / `UPDATE` / `INSERT` on filtered caches run | NOT RUN |
-| G5 | a full job run stores results; a second run in the same week makes 0 calls (SC-002) | NOT RUN |
+| G2 | `modelParameters` and `failOnError` work on serverless; struct fields are `response` and `errorMessage` | FAIL, corrected (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): `modelParameters` and `failOnError` work, but the struct fields are `result` and `errorMessage`, not `response`; the first run failed every call. Fixed in `crm_ai_lib.unpack_answers` |
+| G3 | the job identity may query the `system.ai` model service | PASS (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): the job identity ran `ai_query` with the model `system.ai.meta-llama-3-3-70b-instruct` (the endpoint `databricks-meta-llama-3-3-70b-instruct` also answers) |
+| G4 | setup SQL, row filters and `DELETE` / `UPDATE` / `INSERT` on filtered caches run | PARTIAL (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): setup SQL, views and `INSERT` into both caches ran; `DELETE` and `UPDATE` on a filtered cache were not exercised |
+| G5 | a full job run stores results; a second run in the same week makes 0 calls (SC-002) | PARTIAL (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): a run stored 599 sentiment labels (30 calls, 0 failed) and 6 digests; a second run made 0 digest calls (reused 6). A second run of the sentiment fill was not repeated |
 | G6 | enforced mode: a one-region user sees only that region through the views and cannot read the caches (SC-005) | NOT RUN |
 | G7 | both widgets render and stay identical over three refreshes (SC-001) | NOT RUN |
-| G8 | on an existing deployment, description **values** reach `silver_crm_opportunities.description_text` after the full refresh of `bronze_odoo_crm_lead` (research R9): the non-NULL count is above 0, not only that the column exists | NOT RUN |
+| G8 | on an existing deployment, description **values** reach `silver_crm_opportunities.description_text` after the full refresh of `bronze_odoo_crm_lead` (research R9): the non-NULL count is above 0, not only that the column exists | PASS (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): after a full refresh of `bronze_odoo_crm_lead` (the volume file was already correct), `silver_crm_opportunities.description_text` has 599 non-NULL values of 703 |
 | G9 | a live Odoo returns `description` and the extract carries it (not a workspace gate) | NOT RUN |
 | G10 | open mode: `retail_daily` finishes; `crm_ai_setup` runs although one apply branch is excluded, and only `crm_ai_grants_open` of the grant pair runs (SC-007) | NOT RUN |
 | G11 | open mode: the fill passes its guard with no group; a user who owns no table reads both views and `crm_ai_run_log` and is refused both caches | NOT RUN |
