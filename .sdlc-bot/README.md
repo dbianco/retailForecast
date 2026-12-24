@@ -22,7 +22,8 @@ specify init --here --force --integration claude --script sh --ignore-agent-tool
 This writes `.specify/` (templates, scripts) and the nine `/speckit-*` skills in `.claude/skills/`. All of it is git-ignored, except
 `.specify/memory/constitution.md`: the project's principles, which are shared and which `init --force` leaves untouched. Run it again
 after upgrading `specify` and read the diff of what changed before the next feature. It was last verified with `specify` 1.5.1
-(2026-12-24); the version is not pinned.
+(2026-12-24), recorded in `speckit-verified-version`; the version is not pinned. `check-speckit.sh` is the check every
+coordinator runs, and you can run it by hand.
 
 The generated files are untracked, so a **new `git worktree` does not have them**: run the command in each worktree (or use
 `--worktree path:$PWD` from a checkout where you ran it). Each coordinator checks this first and stops with a clear message.
@@ -137,6 +138,29 @@ Each `spec.md` starts as `**Status**: Draft`. When the implement pipeline ends w
 
 A pause, a failure or a partial implement leaves `Draft`. When a gate is later run for real, update the line by hand (drop `, workspace gates pending` once no `NOT RUN` is left). Other documents keep their own status (ADRs use `accepted`, for example).
 
+## Upgrading Spec Kit
+
+Templates, scripts and skills change between versions (1.4.0 and 1.5.1 differ in `plan-template.md`, `setup-plan.sh`, the nine skills
+and one added script). Try a new version in a throwaway clone before you move your working checkout to it:
+
+```bash
+.sdlc-bot/try-speckit-version.sh [version]     # no argument = the latest on the index
+```
+
+It clones the committed `HEAD` twice, runs `specify init` in one clone with the version in `speckit-verified-version` and in the other
+with the candidate (through `uvx`, so the `specify` you have installed is not touched), and reports the files that differ, whether
+`check-speckit.sh` passes, whether `git status` stays clean and whether the constitution was left alone. It exits 1 on any problem.
+Then, in the candidate clone it names:
+
+1. Read the diff of the skills and templates for changes that touch the bot (the `.specify/` paths the coordinators and skills use,
+   the branch a skill creates, the format of the files it writes).
+2. Add a small fictional feature `F0` to that clone's `docs/plan.md` and run the doc pipeline on it
+   (`--worktree path:<the clone> --spec "@.sdlc-bot/coordinator.md feature=F0"`). It should reach three PASS reviews without a
+   question to you; check that `plan.md` has a Constitution Check that names the principles, and which branch `/speckit-specify` left
+   you on. Do not commit or push from the clone; delete it afterwards.
+3. When it works, write the version in `speckit-verified-version`, update the "last verified" line above, and open a pull request to
+   `main`. Then upgrade your own tool (`uv tool upgrade specify-cli`) and run the setup command again.
+
 ## Review history
 
 Reviews are never lost. Every review is written twice with the same content:
@@ -182,6 +206,9 @@ Things that stopped a run and how each was resolved.
 - `implement-coordinator.md` — implement pipeline prompt.
 - `implement-reviewer.md` — implement pipeline reviewer prompt, used by
   both Claude and Codex (parameterised by `reviewer=`).
+- `check-speckit.sh` — the check that Spec Kit is initialised (run by both coordinators).
+- `try-speckit-version.sh` — rehearsal of a Spec Kit version in throwaway clones.
+- `speckit-verified-version` — the last version rehearsed end to end.
 - `README.md` — this file.
 
 How the work is organised around the bot (branches, who merges, reviews, gates,

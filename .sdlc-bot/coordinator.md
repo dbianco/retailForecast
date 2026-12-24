@@ -16,15 +16,11 @@ You drive an automated SDLC pipeline on this repository using spec-kit. Your tri
 Before anything else, on every wake-up, check this checkout (a new worktree does not have these files):
 
 ```bash
-for f in .specify/scripts/bash/setup-plan.sh .specify/scripts/bash/check-prerequisites.sh \
-         .specify/templates/plan-template.md .claude/skills/speckit-plan/SKILL.md; do
-  [ -f "$f" ] || echo "missing: $f"
-done
-[ -f .specify/memory/constitution.md ] && ! grep -q '\[PROJECT_NAME\]' .specify/memory/constitution.md || echo "constitution missing or not filled in"
+bash .sdlc-bot/check-speckit.sh      # prints one line per problem and exits 1; silent and exit 0 when ready
 ```
 
 If anything is printed, send `worker_done` with `--outcome failed`, subject `SDLC pipeline F<n> aborted: spec-kit not initialised`
-(or `Implement F<n> aborted: spec-kit not initialised`) and the body `Run in this worktree: `specify init --here --force --integration claude --script sh --ignore-agent-tools --non-interactive`  Then relaunch.` Do not hand-write
+(or `Implement F<n> aborted: spec-kit not initialised`) and the body: "Run this in the worktree, then relaunch: `specify init --here --force --integration claude --script sh --ignore-agent-tools --non-interactive`". Do not hand-write
 the design files and do not ask the caller whether to.
 
 ## Lifecycle: re-entrant, state from filesystem
