@@ -2,7 +2,7 @@
 
 Seventeen features for the retailForecast demo plus two optional extensions, split into two tracks. Each feature is sized to go through a full SDLC cycle on its own: requirements, design, task breakdown, implementation, tests, security review, documentation and pull request review. They build on the current code (see the [README](../README.md)) and are ordered so that early features make later ones easier to build and test.
 
-The intent is a learning lab: a new team member clones `main` on their first day and walks the features as a tutorial. Track A (F1–F10) is the Databricks-native retail demo; it stays as it is after `F10` ships. Track B (F11–F17) overlays the same stack the client uses in production — canonical events on Confluent Cloud, Spring Boot adapters, and a local observability stack that mirrors Datadog + PagerDuty — on top of Track A, so the same engineer sees how Databricks slots into an architecture they already recognise, with each feature carrying a visible local demo in the style of F9. Track B extensions (F13b, F14b) are deliberately scoped as opt-in work for engineers who finish the tutorial and want to see the full-stack observability or close the ML-over-Kafka loop.
+How the work is organised (branches, reviews, gates) is in [workflow.md](workflow.md). The intent is a learning lab: a new team member clones `main` on their first day and walks the features as a tutorial. Track A (F1–F10) is the Databricks-native retail demo; it stays as it is after `F10` ships. Track B (F11–F17) overlays the same stack the client uses in production — canonical events on Confluent Cloud, Spring Boot adapters, and a local observability stack that mirrors Datadog + PagerDuty — on top of Track A, so the same engineer sees how Databricks slots into an architecture they already recognise, with each feature carrying a visible local demo in the style of F9. Track B extensions (F13b, F14b) are deliberately scoped as opt-in work for engineers who finish the tutorial and want to see the full-stack observability or close the ML-over-Kafka loop.
 
 ## Summary
 
@@ -27,7 +27,7 @@ The intent is a learning lab: a new team member clones `main` on their first day
 | --- | --- | --- | --- | --- |
 | F7b | Open access mode: deploy F7–F10 on a workspace with no account groups | Platform | S | F7 |
 
-### Track B — Client-stack integration (planned)
+### Track B — Client-stack integration (implemented; workspace and cloud steps pending, see each `specs/<nnn>-<slug>/gates.md`)
 
 | # | Feature | Area | Size | Depends on |
 | --- | --- | --- | --- | --- |
@@ -62,6 +62,8 @@ Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 
 If a smoke test fails, the PRD records the finding in that feature's `gates.md` (same pattern F7 used on 2026-12-22) and the fallback path becomes the committed primary.
 
+**Response-shape check on the first real run.** Any feature that reads the answer of a platform call (an `ai_query` struct, a Model Serving response, a Vector Search result, a Kafka or Registry client object) must, in its first workspace or live run, print or assert the real shape of that answer before relying on it. A test that replaces the call with a stand-in proves the rules around it, not the field names. F16 shows it: `ai_query(..., failOnError => false)` returns `result` and `errorMessage`, the code read `response`, every call failed on the first run, and no test could have noticed because the stand-in model skipped that read. The fix moved the read into a function with its own test, and the check is the first thing to do in a gate that touches a platform answer.
+
 **Required accounts for the tutorial.** A new engineer running Track B needs a Databricks Free Edition account (already documented). A Confluent Cloud account is optional for F11, which runs on the local Docker stack; Confluent requires a payment method, its trial ends after 30 days (the organization is then suspended unless a payment method is on file) and "first eCKU free" is unconfirmed. The README lists both and links the signup flow. Datadog is optional: F13 uses a committed local Prometheus + Grafana stack as the primary path because the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability well; the Datadog path is kept as an opt-in alternative for whoever already has a paid plan.
 
 **Track B pattern.** Every Track B feature keeps a committed local-runnable demo in the F9 style: either a Streamlit app under `apps/`, a `curl` recipe in the README, or a `docker compose up` + console recipe. A new team member finishes each feature by opening a URL or running a command and seeing the thing move. Features that touch external services define both the primary path and a committed fallback (Docker Kafka single-node is the Confluent Cloud fallback; the Prometheus + Grafana stack is the primary for F13), so the tutorial works offline when the account is not yet provisioned.
@@ -75,7 +77,24 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 5. **Testing:** unit tests for Python logic, SQL checks against the pipeline tables, and the acceptance criteria below as the definition of done.
 6. **Security review:** secrets, permissions and new dependencies (see the security notes per feature).
 7. **Documentation:** update the README sections the feature changes, and `genie/genie_space_setup.md` when tables change.
-8. **Pull request and review:** link the PRD, show test results, and get a human review before merging to `main`.
+8. **Pull request and review:** link the PRD, show test results, and get a human review before merging. Features are merged into `dbianco`; `main` only receives changes to the SDLC bot and to the plan and onboarding documents (see [workflow.md](workflow.md)).
+9. **Tie hand-kept text to the code.** Text that is pasted by hand into a service, or a field nobody updates, drifts. When a feature adds one, add a test that checks it against the code. Two exist: `tests/test_genie_instructions.py` (the Genie instructions in `genie/instructions.txt` name only tables that exist, state the values the SQL really produces, and the guide keeps no second copy) and `tests/test_spec_status.py` (the `Status` of each spec follows its open tasks and its `NOT RUN` gates). Both were checked by breaking them on purpose.
+
+---
+
+## Lessons from the first workspace deploy (2026-12-24)
+
+The first deploy of the whole bundle on Free Edition (`databricks bundle deploy -t open`, then `bundle run retail_daily`, CLI 1.32) found these. Read them before your first deploy. Each one is checked on that workspace, in open mode.
+
+- **No account groups on Free Edition.** `is_account_group_member` only sees account-level groups, so the F7 functions cannot work there. Deploy with `-t open` (F7b). It is a target and not two `--var` flags because the dashboard readers are a complex variable and this CLI refuses to set one from the command line.
+- **A task can run after an excluded branch.** `run_if: AT_LEAST_ONE_SUCCESS` on a task that depends on both branches of a condition works; the excluded one shows as `EXCLUDED`.
+- **Row filters and masks are accepted on pipeline tables.** The open functions are permissive, so this proves the syntax and not the filtering.
+- **Auto Loader does not read a file again.** If you change a committed sample file that keeps its name, the volume holds the new file and the bronze table keeps the old rows. Run a full refresh of that one streaming table. This CLI has no flag for it; send `{"full_refresh_selection": ["<table>"]}` to `databricks pipelines start-update --json`, then run a normal update so the materialized views downstream recompute. Check the data afterwards, not only that the column exists.
+- **`ai_query` answer fields.** With `failOnError => false` the struct has `result` and `errorMessage`. Both `system.ai.meta-llama-3-3-70b-instruct` and the endpoint `databricks-meta-llama-3-3-70b-instruct` answer.
+- **Genie warns by tokens.** The warning counts the instructions and the metadata of every table in the space, and the documented 100-instruction cap counts the whole general-instructions block as one. The text is tracked in `genie/instructions.txt`; keep it short.
+- **CI `bundle-validate`.** It runs in the environment `databricks-validate`, so every run waits for the owner's approval, and it failed from F1 (2026-12-17) to 2026-12-23 because the token lacked the `sql` scope to resolve the warehouse by name (HTTP 403). Wall time of a run is the approval wait plus about three minutes of work.
+
+Gates that still need a second workspace user or a workspace with account groups stay `NOT RUN` in each spec's `gates.md`.
 
 ---
 
@@ -308,7 +327,7 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 ## F7b. Open access mode (workspaces without account groups)
 
-**Status.** Implemented on `feature/F7b-open-access-mode`, code-complete and **unverified**: bundle variable `access_mode`, two open access notebooks behind condition tasks, switches for the F9 sync and the F10 write-back. Gates O1 to O6 are NOT RUN ([specs/016-open-access-mode](../specs/016-open-access-mode/gates.md)).
+**Status.** Merged, and deployed once on Free Edition on 2026-12-24 with `databricks bundle deploy -t open` (CLI 1.32): gates O1 to O4 PASS (deploy, `retail_daily` end to end with one branch of each pair excluded, the pipeline accepts `WITH ROW FILTER` and `MASK`, `gold_customer_health` 148 rows and `gold_demand_forecast` 13 440 rows). O5 (a non-owner reads rows) and O6 (switch back to `enforced`) are still NOT RUN. The open functions are permissive, so G7 shows the syntax is accepted, not that rows are filtered. Details: `specs/016-open-access-mode/gates.md` on `dbianco`.
 
 **Why.** `is_account_group_member` only sees account-level groups and Free Edition cannot create them, so gate G1 fails there (`specs/008-region-row-filters/gates.md`, 2026-12-22). Deploying the bundle as it is would stop `retail_daily` at the `access_functions` assertion, and even without the assertion every row filter would answer false and the tables would come out empty. As a result F7, F9 and F10 (and anything after `apply_access`, such as F14's feature table) are merged but cannot be deployed on the only workspace we have.
 
@@ -463,6 +482,13 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 ---
 
 ## F16. AI Functions on CRM notes — sentiment + weekly digest in dashboard
+
+**As built (differs from the text below).** The entry below is the original intent; the implemented feature (`specs/017-ai-functions-crm-notes/` on `dbianco`) departs from it in three ways:
+- It calls **`ai_query`** with a fixed model (`system.ai.meta-llama-3-3-70b-instruct`), `temperature` 0 and its own prompts, not `ai_classify` and `ai_summarize`. Those ready-made functions let the caller set no model, temperature or prompt, so a `model_pin` would only have been a label written by hand. The pin is computed from the settings.
+- The caches and the two views are created by **notebooks** (`src/09_crm_ai_*`), not inside the pipeline files; the fill is the job task `crm_ai`.
+- CRM opportunities had **no description** in the extract or the sample data. The extract and the committed sample data now carry it (about 85 % of the opportunities have a text), and the pipeline exposes it as `description_text` in silver only.
+
+First run in a workspace (2026-12-24, open mode): 599 opportunities labelled with 30 calls and 0 failures, and six weekly digests. Known limit: the digest names at most five customers per region and the count the model writes in its message can be wrong; for a count use `gold_customer_health`.
 
 **Why.** AI Functions (`ai_classify`, `ai_summarize`, `ai_gen`) teach lightweight AI-on-SQL in the same place engineers already see the dashboard. Cheap, visible, and reuses tables F8 and F10 already produce.
 
