@@ -37,3 +37,6 @@ extract/
 # Local MLflow runs
 mlruns/
 *.db
+
+# Claude Code per-workspace settings (may contain secrets)
+.claude/
