@@ -19,10 +19,10 @@ Anything listed here was **not run**. A ticked task that names one of these does
 
 | Gate | Check | Result |
 | --- | --- | --- |
-| O1 | deploy with `access_mode=open` succeeds | NOT RUN |
-| O2 | `retail_daily` finishes, one branch of each pair excluded | NOT RUN |
-| O3 (G7) | row filter and mask accepted on pipeline tables | NOT RUN |
-| O4 | `gold_customer_health` rows above 0, forecast 13 440 rows | NOT RUN |
+| O1 | deploy with `access_mode=open` succeeds | PASS (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): `bundle deploy -t open`, 2 created, 2 changed, 0 deleted |
+| O2 | `retail_daily` finishes, one branch of each pair excluded | PASS (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): every task ran; `access_functions`, `apply_access`, `crm_ai_grants` excluded; `seed_data` and `seed_odoo` ran with `access_functions` excluded (U2). `crm_ai` failed once for an F16 bug, fixed |
+| O3 (G7) | row filter and mask accepted on pipeline tables | PASS (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): `refresh_pipeline` succeeded with the filter and mask clauses. The open functions are permissive, so this shows the syntax is accepted, not that rows are filtered |
+| O4 | `gold_customer_health` rows above 0, forecast 13 440 rows | PASS (2026-12-24, open mode (no regional access control), Free Edition, profile DEFAULT): `gold_customer_health` 148 rows, `gold_demand_forecast` 13 440 rows |
 | O5 | non-owner query returns rows | NOT RUN |
 | O6 | switch to `enforced` keeps row counts | NOT RUN |
 

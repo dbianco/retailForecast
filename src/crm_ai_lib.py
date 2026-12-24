@@ -67,6 +67,13 @@ def build_request_sql(settings: Settings, kind: str, view_name: str) -> str:
     )
 
 
+def unpack_answers(rows) -> list[tuple]:
+    """``(input_hash, response, error)`` per row of the request. With ``failOnError => false`` the ``answer`` struct has the
+    fields ``result`` and ``errorMessage`` (verified on Free Edition on 2026-12-24); ``response`` does not exist, and reading it
+    made the first run fail on every call."""
+    return [(row["input_hash"], row["answer"]["result"], row["answer"]["errorMessage"]) for row in rows]
+
+
 def accept_answer(kind: str, response: str | None, error: str | None) -> str | None:
     """The value to store, or None for a failed item."""
     if error is not None or response is None:
