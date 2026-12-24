@@ -2,7 +2,7 @@
 
 Seventeen features for the retailForecast demo plus two optional extensions, split into two tracks. Each feature is sized to go through a full SDLC cycle on its own: requirements, design, task breakdown, implementation, tests, security review, documentation and pull request review. They build on the current code (see the [README](../README.md)) and are ordered so that early features make later ones easier to build and test.
 
-The intent is a learning lab: a new team member clones `main` on their first day and walks the features as a tutorial. Track A (F1–F10) is the Databricks-native retail demo; it stays as it is after `F10` ships. Track B (F11–F17) overlays the same stack the client uses in production — canonical events on Confluent Cloud, Spring Boot adapters, and a local observability stack that mirrors Datadog + PagerDuty — on top of Track A, so the same engineer sees how Databricks slots into an architecture they already recognise, with each feature carrying a visible local demo in the style of F9. Track B extensions (F13b, F14b) are deliberately scoped as opt-in work for engineers who finish the tutorial and want to see the full-stack observability or close the ML-over-Kafka loop.
+How the work is organised (branches, reviews, gates) is in [workflow.md](workflow.md). The intent is a learning lab: a new team member clones `main` on their first day and walks the features as a tutorial. Track A (F1–F10) is the Databricks-native retail demo; it stays as it is after `F10` ships. Track B (F11–F17) overlays the same stack the client uses in production — canonical events on Confluent Cloud, Spring Boot adapters, and a local observability stack that mirrors Datadog + PagerDuty — on top of Track A, so the same engineer sees how Databricks slots into an architecture they already recognise, with each feature carrying a visible local demo in the style of F9. Track B extensions (F13b, F14b) are deliberately scoped as opt-in work for engineers who finish the tutorial and want to see the full-stack observability or close the ML-over-Kafka loop.
 
 ## Summary
 
@@ -21,7 +21,13 @@ The intent is a learning lab: a new team member clones `main` on their first day
 | F9 | Forecast review and approval app (Databricks App + Lakebase) | Apps | L | F4 |
 | F10 | Customer health score written back to Odoo | Reverse ETL | L | F2 |
 
-### Track B — Client-stack integration (planned)
+### Platform fallback (added after the F7 gate failed on Free Edition)
+
+| # | Feature | Area | Size | Depends on |
+| --- | --- | --- | --- | --- |
+| F7b | Open access mode: deploy F7–F10 on a workspace with no account groups | Platform | S | F7 |
+
+### Track B — Client-stack integration (implemented; workspace and cloud steps pending, see each `specs/<nnn>-<slug>/gates.md`)
 
 | # | Feature | Area | Size | Depends on |
 | --- | --- | --- | --- | --- |
@@ -37,26 +43,26 @@ The intent is a learning lab: a new team member clones `main` on their first day
 
 | # | Feature | Area | Size | Depends on |
 | --- | --- | --- | --- | --- |
-| F13b | Observability extensions: Loki (logs) + Tempo (traces) + Pushgateway + Datadog sink | Observability | M | F13 |
+| F13b | Observability extensions: Loki (logs) + Tempo (traces) + Datadog sink | Observability | M | F13 |
 | F14b | Spring Boot forecast-client + enriched event `retail.sales.forecast.v1` + Streamlit demo | ML Serving | M | F11, F14 |
 
 Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 
-**Free Edition check.** The README runs on Databricks Free Edition. Before starting F1 (workspace token), F7 (row filters and column masks), F9 (Databricks Apps and Lakebase), F6 (SQL alerts), F11 (Confluent Cloud free tier, SASL outbound; private Kafka is out of reach), F12 (Structured Streaming on serverless + Schema Registry client jars), F14 (Model Serving free-tier quota + Lakebase online Feature Store publishing), F15 (Vector Search availability), F16 (AI Functions quota) and F17 (UC lineage visibility on Free Edition), confirm in the PRD that the feature is available there. If not, state that it needs a full workspace or name the fallback.
+**Free Edition check.** The README runs on Databricks Free Edition. Before starting F1 (workspace token), F7 (row filters and column masks), F9 (Databricks Apps and Lakebase), F6 (SQL alerts), F11 (Confluent Cloud, which requires a payment method; SASL outbound; private Kafka is out of reach), F12 (Structured Streaming on serverless + Schema Registry client jars), F14 (Model Serving free-tier quota + online Feature Store publishing into the one Lakebase project Free Edition allows, shared with F9; the documentation says online stores do not support scale-to-zero, which Free Edition Lakebase compute uses), F15 (Vector Search availability), F16 (AI Functions quota) and F17 (UC lineage visibility on Free Edition), confirm in the PRD that the feature is available there. If not, state that it needs a full workspace or name the fallback.
 
 **Entitlement smoke test as T001 of every Track B PRD.** Each Track B feature's `tasks.md` MUST start with a Free Edition entitlement smoke test as its first task, run before any code. Each smoke test has a measurable pass criterion, not a vague "worked":
 
 - **F11**: create a scratch Confluent Cloud topic `retail.smoke`, publish 10 Avro records via the client the adapter will use, consume all 10 back via `kafka-console-consumer`, register and then reject a breaking schema version. Pass: 10 records consumed in order AND the breaking change is rejected by the Registry with an explicit compatibility error.
-- **F12**: on serverless, decode a known Avro record (produced by F11's scratch topic) and write it to a scratch Delta table `${var.catalog}.${var.schema}._smoke_stream` with the intended checkpoint directory. Pass: Delta table contains the record with the expected field names and types, and the checkpoint directory is writable from the job identity.
+- **F12** (amended by F12 planning, 2026-12-22): local part, on the F11 Docker stack: decode a record written with the Registry serializer, using the real Registry client, into a local scratch Delta table `_smoke_stream`. Pass: the row has the expected field names and types, the checkpoint directory holds a committed offset and a second run adds no row. Workspace part: (a) a scratch continuous pipeline stays running 2 minutes; (a-network), recorded apart from (a), serverless compute reaches the Confluent hosts (if only this fails there is no fallback and only the local path ships); (b) the triggered and the continuous pipeline can both exist and be started separately. The cloud run and the job-identity write check are deferred (NOT RUN).
 - **F13**: purely local. Pass: Prometheus scrapes the adapter's `/actuator/prometheus` at least twice within 30 s with a non-empty counter delta; Alertmanager routes a test alert to the mock receiver and the receiver logs the payload; interval and threshold values are named in `observability/local/README.md`.
-- **F14**: create a scratch **timeseries** online Feature Table with `primary_keys=['k']` and `timeseries_columns=['ts']`, insert two rows with different `ts`, publish, register a Feature Spec with a `FeatureLookup(lookup_key=['k'], timestamp_lookup_key='ts')`, create a serving endpoint on a pyfunc that calls that FeatureLookup and returns the looked-up row, and invoke it twice with different `ts` values. Pass: both invocations return 200, each with the row whose `ts` is the latest `<= :ts` for that key, within 10 s cold. This smoke test exercises the full FeatureLookup→endpoint path the real F14 uses, not just publish + raw-SDK lookup.
+- **F14**: create a scratch offline feature table whose primary key is `(k, d)`, both strings, with **no** timeseries designation, insert two rows with different `d`, publish it into the shared Lakebase project, log a pyfunc with `FeatureLookup(lookup_key=['k', 'd'])` that returns the looked-up row, create a serving endpoint and invoke it once per row and once with a `d` that has no row. Pass: the online lookup by each key returns exactly the requested row, the missing key yields an error and no row, and a cold call answers within 10 s. This exercises the full FeatureLookup→endpoint path the real F14 uses. It is a workspace item: without a workspace it is recorded **NOT RUN** in `gates.md`. The same smoke test also checks gates S1, S2, S3, S6 and S7 (`specs/014-model-serving-feature-store/research.md` R11).
 - **F15**: provision a scratch Vector Search endpoint and index two documents, then run one ANN query with a known top-k. Pass: top-1 result matches the expected document id AND F7 row-filter propagation is verified by a second query as a non-admin test user.
 - **F16**: invoke `ai_classify` on one row and `ai_summarize` on three rows against the workspace's AI Functions quota. Pass: both calls succeed; invocation counts and any quota headers are recorded in `gates.md`.
 - **F17**: query `system.access.table_lineage` for `gold_daily_sales` and assert at least one upstream edge and at least one downstream edge exist. Pass: the query returns rows with direction and edge type; if the `system` schema is unavailable, pass is the Catalog Explorer UI screenshot showing the same two edges.
 
 If a smoke test fails, the PRD records the finding in that feature's `gates.md` (same pattern F7 used on 2026-12-22) and the fallback path becomes the committed primary.
 
-**Required accounts for the tutorial.** A new engineer running Track B needs a Databricks Free Edition account (already documented) and a Confluent Cloud account on the free tier (Basic cluster, first eCKU free, Schema Registry included). The README lists both and links the signup flow. Datadog is optional: F13 uses a committed local Prometheus + Grafana stack as the primary path because the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability well; the Datadog path is kept as an opt-in alternative for whoever already has a paid plan.
+**Required accounts for the tutorial.** A new engineer running Track B needs a Databricks Free Edition account (already documented). A Confluent Cloud account is optional for F11, which runs on the local Docker stack; Confluent requires a payment method, its trial ends after 30 days (the organization is then suspended unless a payment method is on file) and "first eCKU free" is unconfirmed. The README lists both and links the signup flow. Datadog is optional: F13 uses a committed local Prometheus + Grafana stack as the primary path because the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability well; the Datadog path is kept as an opt-in alternative for whoever already has a paid plan.
 
 **Track B pattern.** Every Track B feature keeps a committed local-runnable demo in the F9 style: either a Streamlit app under `apps/`, a `curl` recipe in the README, or a `docker compose up` + console recipe. A new team member finishes each feature by opening a URL or running a command and seeing the thing move. Features that touch external services define both the primary path and a committed fallback (Docker Kafka single-node is the Confluent Cloud fallback; the Prometheus + Grafana stack is the primary for F13), so the tutorial works offline when the account is not yet provisioned.
 
@@ -300,6 +306,25 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 ---
 
+## F7b. Open access mode (workspaces without account groups)
+
+**Status.** Merged, and deployed once on Free Edition on 2026-12-24 with `databricks bundle deploy -t open` (CLI 1.32): gates O1 to O4 PASS (deploy, `retail_daily` end to end with one branch of each pair excluded, the pipeline accepts `WITH ROW FILTER` and `MASK`, `gold_customer_health` 148 rows and `gold_demand_forecast` 13 440 rows). O5 (a non-owner reads rows) and O6 (switch back to `enforced`) are still NOT RUN. The open functions are permissive, so G7 shows the syntax is accepted, not that rows are filtered. Details: `specs/016-open-access-mode/gates.md` on `dbianco`.
+
+**Why.** `is_account_group_member` only sees account-level groups and Free Edition cannot create them, so gate G1 fails there (`specs/008-region-row-filters/gates.md`, 2026-12-22). Deploying the bundle as it is would stop `retail_daily` at the `access_functions` assertion, and even without the assertion every row filter would answer false and the tables would come out empty. As a result F7, F9 and F10 (and anything after `apply_access`, such as F14's feature table) are merged but cannot be deployed on the only workspace we have.
+
+**Behaviour.**
+- A bundle variable `access_mode` with the values `enforced` (the default, today's behaviour, unchanged) and `open`.
+- In `open` mode `access_functions` creates the same three functions with the same names and signatures (`retail_can_see_region`, `retail_can_see_any_region`, `retail_mask_email`) but permissive bodies: both visibility functions return true and the mask returns the value unchanged. It skips the `retail-hq` membership assertion. The pipeline SQL, the `WITH ROW FILTER` and `MASK` clauses and every table definition stay exactly as they are, so nothing in the pipeline forks.
+- In `open` mode `apply_access` (`05c`) grants `SELECT` object by object to `account users` only, skips the grants to the seven `retail-*` groups, and keeps the data completeness checks that do not depend on groups.
+- `README` and `CLAUDE.md` say in plain words that `open` mode has **no regional access control** and is for demos and tutorials only; every table is readable by every workspace user.
+- A deploy in `open` mode can later be switched to `enforced` on a workspace that has the groups, with no data change.
+
+**Out of scope.** Creating or emulating groups; any change to `enforced` mode; making F9's app enforce regions without groups (it reads with the user's token, so with permissive functions it simply shows every store).
+
+**Open questions for the plan.** How F14's `check_deploy_identity` (the deploying identity must be in `retail-hq`) and F9's `retail-hq` rule behave in `open` mode; whether `WITH ROW FILTER` on pipeline materialized views is accepted on Free Edition at all (gate G7 of F7, never run).
+
+**Gate.** Deploy in `open` mode on the Free Edition workspace, run `retail_daily` to the end, and record in the README: `gold_customer_health` exists and has rows, `gold_demand_forecast` still has its 13 440 rows, and one query as a non-owner returns rows. Anything the workspace refuses (G7) is recorded as a failure with its evidence, not worked around.
+
 ## F11. Canonical event SPI + Spring Boot POS adapter publishing to Kafka
 
 **Why.** The client's architecture has one Spring Boot adapter per external system in AKS, publishing canonical events on Confluent Kafka topics (the "SPI"). The Odoo extract and the CSV generator do not teach that pattern. A first adapter — the point-of-sale — closes the gap.
@@ -308,9 +333,9 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 **Scope**
 - New `adapters/pos-adapter/` Spring Boot 3.x Gradle project under `src/main/java/com/retailforecast/pos/`.
-- Canonical event contracts under `contracts/events/`: `retail.sales.line.v1.avsc` (Avro), plus a JSON Schema copy for non-Java consumers. One source of truth; schema registry owns compatibility. Compatibility policy is `BACKWARD`; CI blocks a breaking change. The registry is project-owned (one Confluent Cloud Schema Registry, free tier).
+- Canonical event contracts under `contracts/events/`: `retail.sales.line.v1.avsc` (Avro), plus a JSON Schema copy for non-Java consumers. One source of truth; schema registry owns compatibility. Compatibility policy is `BACKWARD`; CI blocks a breaking change. The registry is project-owned (one Confluent Cloud Schema Registry).
 - The adapter does NOT re-implement the pandas/numpy generator in Java. It reads the committed `data/sales/*.csv` and explodes each daily row into basket-line events in a single **backfill mode** (replay a date range as fast as the broker accepts), grouped into synthetic baskets with a deterministic within-day ordering keyed by `(store_id, product_id, sale_date)`. Bytes are reproducible across languages; the seed stays in Python. Event grain is one row per basket line (`store_id, product_id, basket_id, qty, unit_price, event_ts`), keyed on `basket_id` as the partition key. A "live tick" mode that stretches one business day across wall-clock seconds is deliberately **deferred** to a follow-up feature; the backfill alone is enough to drive F12 and F13.
-- Primary destination: **Confluent Cloud free tier** (Basic cluster, first eCKU free), SASL/PLAIN over TLS; API key and secret from `.env`. Fallback: a local single-node Confluent Platform via `docker-compose.kafka.yml` for engineers who do not yet have the account.
+- Destinations: the committed primary path is a local single-node Confluent Platform via `docker-compose.kafka.yml` (coordinator decision, 2026-12-22). **Confluent Cloud** (Basic cluster, SASL/PLAIN over TLS, API key and secret from `.env`) is switched on by configuration. It is not unconditionally free: a payment method is required, the trial ends after 30 days and "first eCKU free" is unconfirmed. The cloud smoke test is still to be run.
 - Structured JSON logs; graceful SIGTERM; `ADAPTER_SEED`, `ADAPTER_RATE_EVENTS_PER_SEC`, `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC_SALES` env config.
 - CI runs the adapter's **JVM unit tests only**. The Avro/Registry/Kafka integration is verified by a committed manual recipe against local `docker-compose.kafka.yml` (console-consumer check), kept deliberately out of CI to avoid the Testcontainers + broker image maintenance surface.
 
@@ -327,51 +352,56 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 ## F12. Spark Structured Streaming ingest from Kafka to bronze Delta
 
-**Why.** Closes the loop: once F11 publishes events, Databricks consumes them continuously and feeds the same gold tables the daily batch builds today. New engineers see a streaming query running in the workspace.
+**Why.** Closes the loop: once F11 publishes events, Databricks consumes them continuously into a bronze table and checks them against the daily batch. Gold tables are not fed from the stream. New engineers see a streaming pipeline running.
 
-**User story.** As an engineer, I open the Databricks workspace after F11 is running and see a streaming job tailing the Kafka topic into `bronze_sales_stream`; its lag metric and a reconciliation view against the batch `silver_sales` for the same day stay within tolerance.
+**User story.** As an engineer, after F11 is running I see a stream ingest tailing the Kafka topic into `bronze_sales_stream`; its lag and a reconciliation view against the batch `silver_sales` for the same day stay within tolerance.
 
 **Scope**
-- New `src/01b_stream_ingest.py` (Spark Structured Streaming notebook or SQL): reads `retail.sales.line.v1` from Confluent Cloud SASL, decodes Avro via Confluent Schema Registry client, writes to `${var.catalog}.${var.schema}.bronze_sales_stream` Delta (catalog/schema are bundle variables, same pattern F4/F6 use). Trigger is `processingTime='30 seconds'` so the query **tails continuously** during the demo — this is a real streaming job that keeps running, not a bounded catch-up batch. (An `availableNow=True` variant is documented as a comment for a scheduled "catch up once per day" mode, but is not the shipped trigger.)
-- Checkpoint directory `/Volumes/${var.catalog}/${var.schema}/checkpoints/sales_stream/` per environment, so a dev/prod split reuses the same bundle without hard-coded paths.
-- New reconciliation view `v_sales_batch_vs_stream` comparing daily batch totals to streaming totals for the same business day; F13 exposes the delta.
-- New bundle task `stream_ingest` after `refresh_pipeline`, runs the notebook as a continuous job (not a one-shot). The tutorial engineer opens the workspace Streaming Queries UI and sees it running.
-- **Local run path** (for the F13 alert demo and offline development): the same `src/01b_stream_ingest.py` runs under a local PySpark session reading from the F11 Docker Kafka single-node (same SASL setting toggled by env), writing to a local Delta directory under `./tmp/stream/bronze_sales_stream/` with a checkpoint under `./tmp/stream/checkpoints/sales_stream/`. The tutorial walker can start it with a committed `make f12-local` target. The workspace continuous job remains the production path; the local path is explicitly a tutorial-only convenience.
+- Two code paths that share the decoding module (Confluent Schema Registry client) and produce the same columns:
+  - **Local (accepted path):** `src/01b_stream_ingest.py`, PySpark Structured Streaming with `processingTime='30 seconds'`, reading the F11 Docker Kafka into `./tmp/stream/bronze_sales_stream/` with its checkpoint under `./tmp/stream/checkpoints/sales_stream/`; started with `make f12-local`. An `availableNow` catch-up variant is a comment only.
+  - **Workspace (ships NOT RUN):** a standalone Lakeflow pipeline `retail_stream_pipeline`, continuous, serverless, only ingesting `bronze_sales_stream` from Confluent Cloud over SASL. `processingTime` is not used: serverless notebooks and jobs reject it.
+- The workspace resources are in their own bundle, `stream/databricks.yml`. The main bundle, `retail_pipeline` (triggered) and `retail_daily` do not change.
+- **Free Edition:** one active pipeline per pipeline type. Before each `retail_daily` run, stop the stream (`databricks pipelines stop`, `make f12-stop-stream`); start it again afterwards (`make f12-start-stream`). Outbound access to Confluent Cloud from Free Edition is not verified.
+- Fallback, built only if the continuous-pipeline smoke test fails: a continuous job looping `availableNow`, with a checkpoint under `/Volumes/<catalog>/<schema>/checkpoints/sales_stream/`.
+- The topic uses `message.timestamp.type=LogAppendTime`, so the broker receive time and the lag are real.
+- Reconciliation view `v_sales_batch_vs_stream` (per day, store and product, region-filtered), created and granted by `src/01c_stream_reconciliation.sql`, run on demand and not by the daily job.
+- Records that cannot be decoded are kept in `bronze_sales_stream` with the reason and the raw bytes.
+- Lag of both paths is one JSON object (`make f12-lag`): age of the newest processed record and records waiting.
 - F4 forecast feature unchanged: the stream is additive, batch stays the system of record.
 
 **Acceptance criteria**
-- After a 30-second adapter run, `bronze_sales_stream` has the events; end-to-end lag under 60 seconds in the demo workspace with the continuous trigger.
-- `v_sales_batch_vs_stream` reports zero bad rows for a replayed day.
+- After a 30-second adapter run, `bronze_sales_stream` has the events, end-to-end lag under 60 seconds (accepted on the local path; the workspace measurement is NOT RUN).
+- The reconciliation reports zero bad rows for a replayed day (accepted on local output with the view's SQL; the workspace view is NOT RUN).
 - **Avro/Registry boundary** is exercised by a committed local integration test: against the Docker Kafka of F11, publish an Avro record using the Confluent Schema Registry serializer, then read it in a PySpark Structured Streaming job (local Spark session) and assert the Delta row shape. DuckDB-only shape tests do NOT satisfy this acceptance — the real Avro codec must run.
 
-**Touches.** New `src/01b_stream_ingest.py`, `databricks.yml` (new task, Kafka config, continuous schedule), `src/pipeline/retail_pipeline.sql` (reconciliation view), `tests/test_stream_ingest_sql.py` (DuckDB shape), `tests/test_stream_ingest_avro.py` (local PySpark + Docker Kafka + Registry integration), README.
+**Touches.** New `src/01b_stream_ingest.py`, `src/pipeline/retail_stream_pipeline.py`, `src/stream_*.py`, `src/01c_stream_reconciliation.sql`, `stream/databricks.yml`, `docker-compose.kafka.yml` (timestamp type), `Makefile`, `tests/test_stream_ingest_sql.py` (DuckDB), `tests/test_stream_ingest_avro.py` (local PySpark + Docker Kafka + Registry integration), README.
 
-**Security notes.** Confluent Cloud credentials come from bundle secrets, never from notebook source. The stream-ingest service principal has `USE CATALOG`/`USE SCHEMA` on `workspace.retail_demo` and `WRITE VOLUME` on the checkpoint volume only.
+**Security notes.** Cloud credentials come from Databricks secrets (locally `.env`), never from source or configuration values. `retail_stream_pipeline` runs as its own service principal: `USE CATALOG`, `USE SCHEMA`, create and append to `bronze_sales_stream`, and read its secret scope. Write access to the checkpoint volume only if the fallback is used.
 
 ---
 
 ## F13. Observability core: Prometheus + Grafana + Alertmanager + one alert
 
-**Why.** The client's observability pillar is Datadog + PagerDuty, but the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability properly, and shipping the full local-stack mirror (logs via Loki, traces via Tempo, custom exporters, opt-in Datadog sink) in one PR is a known scope-sprawl hazard. F13 ships the **core** only — one metric path, one dashboard, one alert — so a tutorial engineer gets observability working on day one. Logs, traces, Datadog mirror and Pushgateway live in **F13b** (optional, after the tutorial).
+**Why.** The client's observability pillar is Datadog + PagerDuty, but the Datadog free tier (5 hosts, 1-day retention, no logs, APM mostly paid) is too narrow to teach observability properly, and shipping the full local-stack mirror (logs via Loki, traces via Tempo, custom exporters, opt-in Datadog sink) in one PR is a known scope-sprawl hazard. F13 ships the **core** only — one metric path, one dashboard, one alert — so a tutorial engineer gets observability working on day one. Logs, traces and the Datadog mirror live in **F13b** (optional, after the tutorial).
 
-**User story.** As an on-call engineer, I run `docker compose -f observability/local/compose.yml up -d` and open Grafana on `http://localhost:3000` to see the F11 adapter publish rate and the F12 streaming lag. Forcing the adapter to pause fires the "stream lag over 5 minutes" alert through Alertmanager, received by a committed mock webhook receiver.
+**User story.** As an on-call engineer, I run `docker compose -f observability/local/compose.yml up -d` and open Grafana on `http://localhost:3000` to see the F11 adapter publish rate and the F12 streaming lag. Stopping the F12 consumer fires the "stream lag over 5 minutes" alert through Alertmanager, received by a committed mock webhook receiver.
 
 **Scope**
-- `observability/local/` with `compose.yml` running **Prometheus + Grafana + Alertmanager + a mock webhook receiver only**. Loki, Tempo, Pushgateway and Datadog are explicitly out of scope and tracked as F13b.
+- `observability/local/` with `compose.yml` running **Prometheus + Grafana + Alertmanager + a mock webhook receiver only**. Loki, Tempo and Datadog are explicitly out of scope and tracked as F13b.
 - Spring Boot adapter exposes `/actuator/prometheus` via Micrometer; a committed `prometheus.yml` scrapes it directly (no Pushgateway).
-- One committed Grafana dashboard JSON `observability/local/dashboards/retail-core.json` with two panels: adapter publish rate (counter per minute) and **consumer offset age** — the elapsed wall-clock time between "now" and the timestamp of the latest Kafka record the F12 Spark Structured Streaming job has committed to its checkpoint. Offset age is a true continuous signal: it grows monotonically while the consumer is stopped, independent of whether the producer is also stopped, so a finite F11 backfill is enough to drive it (events sit in Kafka with a known publish timestamp; the metric reads `now() - max(published_at)` against the latest committed offset).
-- A 20-line Python sidecar committed under `observability/local/exporters/` reads the consumer offset age (from the Kafka cluster's consumer group API) and the reconciliation delta (from F12's `v_sales_batch_vs_stream` through the SQL warehouse, as a secondary signal) and exposes a single `/metrics` endpoint for Prometheus.
+- One committed Grafana dashboard JSON `observability/local/dashboards/retail-core.json` with two panels: adapter publish rate (counter per minute) and **consumer offset age**, `now()` minus the broker timestamp of the newest record F12 has stored (`newest_record_age_seconds` of F12's lag object). It grows while the consumer is stopped, so a finite F11 backfill is enough to drive it. It also grows when nothing is published; `records_waiting` tells the two apart.
+- A small Python sidecar under `observability/local/exporters/` gets offset age and records waiting from F12's lag function (`src/stream_lag_lib.py`; not the consumer group API, because Spark does not commit offsets there) and the reconciliation health signal from `v_stream_reconciliation_health` (a chain-wide aggregate of the F12 comparison, without store, product or region) through the SQL warehouse (secondary signal; locally it is absent without a workspace), and exposes `/metrics` for Prometheus.
 - One alert rule `retail_stream_lag_exceeds_5m` in Alertmanager fires when consumer offset age exceeds 300 s, routed to the mock webhook receiver. The reconciliation delta is **not** the alert source, only a cross-check panel.
 
 **Acceptance criteria**
 - `docker compose -f observability/local/compose.yml up -d` + a short F11 backfill run shows the two panels in Grafana populated with live data.
-- Stopping the F12 consumer for 6 minutes while there are at least some uncommitted events on the topic grows consumer offset age past 300 s and fires the Alertmanager rule within one scrape cycle; the mock webhook receiver logs the incident. The stimulus is the **consumer**, not the producer: the F11 backfill is a rapid burst with no live-tick, but stopping F12 makes offset age climb continuously regardless.
-- The recipe is a Makefile target `make f13-alert-demo` with two code paths: **local** stops the local PySpark run of F12 (see F12 for the local-path addition) with `pkill -f src/01b_stream_ingest.py` (or Ctrl+C for a foreground run); **workspace** sends `databricks jobs cancel-run <run-id>` against the F12 continuous job. After 6 minutes, each restarts its side.
+- Stopping the F12 consumer for 6 minutes while there are at least some unread events on the topic grows offset age past 300 s and fires the alert within one scrape cycle; the mock webhook receiver logs the incident. The stimulus is the **consumer**, not the producer: locally `pkill -f src/01b_stream_ingest.py`, in the workspace `databricks pipelines stop` on `retail_stream_pipeline`.
+- The recipe is a Makefile target `make f13-alert-demo` with two code paths: **local** stops the local PySpark run with `pkill -f src/01b_stream_ingest.py` (or Ctrl+C for a foreground run); **workspace** runs `databricks pipelines stop` (`make f12-stop-stream`). After 6 minutes, each restarts its side.
 - The whole F13 stack comes up on a laptop with only Docker and a `.env` containing the Databricks warehouse credentials for the sidecar.
 
 **Touches.** New `observability/local/` (compose, prometheus/alertmanager/grafana configs, dashboard JSON, mock receiver, sidecar exporter), `adapters/pos-adapter/build.gradle` (Micrometer Prometheus registry), `Makefile`, README.
 
-**Security notes.** Mock-webhook credentials live in `.env`; `.env.example` documents them. The local stack binds to `127.0.0.1` by default. The sidecar exporter uses a read-only Databricks token scoped to the reconciliation view only.
+**Security notes.** Mock-webhook credentials live in `.env`; `.env.example` documents them. The local stack binds to `127.0.0.1` by default. The sidecar exporter uses the OAuth credentials of a dedicated service principal, `retail-stream-observer`, in no retail group, with read access to `v_stream_reconciliation_health` and `v_sales_stream_status` only (no personal token).
 
 ---
 
@@ -379,31 +409,33 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 **Why.** Model Serving + Feature Store is the production shape of serving a demand model: the request carries only an id triplet, the endpoint reads precomputed features from an online store, the pyfunc scores. It teaches two visible Databricks features in one go — Model Serving and Feature Store with Lakebase online publishing — and avoids the "caller must supply 28 lagged columns" anti-pattern. The Spring Boot adapter integration and the `.forecast.v1` enriched event are deliberately split into **F14b** so F14 stays L-sized and focused on the Databricks side.
 
-**User story.** As an engineer, I POST `{store_id, product_id, sale_date}` to the serving endpoint and get back `{forecast_units, p10, p90}`. Behind the endpoint, a pyfunc looks up the latest features from a Lakebase-backed online feature table and scores the F4 champion. A `curl` recipe in the README lets me exercise it from my laptop.
+**User story.** As an engineer, I POST `{store_id, product_id, sale_date}` to the serving endpoint and get back `{forecast_units, p10, p90}`. Behind the endpoint, a pyfunc looks up the features of that store, product and date in a Lakebase-backed online feature table and scores the F4 champion. A `curl` recipe in the README lets me exercise it from my laptop.
 
 **Scope**
-- **T001 smoke test (blocks the rest)**: on Free Edition with a live profile, verify that Lakebase Feature Store online publishing is available (create a scratch online table, publish a two-row offline table, do one key lookup from the SDK, drop it). If it fails, record in `gates.md` and either (a) restrict F14 to offline-only Feature Spec + request-side features, or (b) stop and mark F14 as "needs full workspace", same pattern F7 used.
-- New feature table `${var.catalog}.${var.schema}.pos_forecast_features` in Unity Catalog: for each `(store_id, product_id)` pair the pipeline writes one row per **forecast target date** — `feature_date` equals the date for which the F4 features were assembled (i.e. a scoring request with `sale_date=D` looks up the row whose `feature_date=D`). Columns include every lagged feature F4 uses, with each column's lag baked into the value at write time (e.g. `sales_lag_28` is the sum the pipeline computed for `feature_date - 28..feature_date - 56`), so the online lookup returns one row and the pyfunc does no further date arithmetic.
-- The pipeline pre-computes 56 days of future `feature_date` rows per `(store, product)` (28-day forecast horizon plus 28-day backtest), rebuilt by `src/08_build_feature_table.py` after every `demand_forecast` run. A scoring request with `sale_date` outside that horizon returns a documented "feature date out of horizon" error (not a silent fallback).
-- Databricks Feature Store online publishing to a new Lakebase project `retail-features` (same Lakebase tier F9 uses). Online store exposes the feature table through a key lookup API. Daily sync lags the offline table by one pipeline run.
-- The feature table is a Databricks **timeseries Feature Table** created with `primary_keys=['store_id', 'product_id']` and `timeseries_columns=['feature_date']`. The online store serves point-in-time lookups.
-- Register the F4 champion as a Feature Spec: input schema is `{store_id, product_id, sale_date}`, features bound to `pos_forecast_features` via `FeatureLookup(table_name='...pos_forecast_features', lookup_key=['store_id', 'product_id'], timestamp_lookup_key='sale_date')`. The lookup contract: for a request with `sale_date=D`, Databricks Feature Store returns the row whose `(store_id, product_id)` matches AND whose `feature_date` is the latest value `<= D` within the configured `lookback_window=56 days`. The pipeline writes one row per `feature_date` across the 56-day horizon (28 forecast + 28 backtest), so for any in-horizon `sale_date` the returned row has `feature_date = sale_date`.
-- **Training/scoring alignment**: the F4 training uses the same column semantics (each lag column's value is the pipeline-computed aggregate anchored at `feature_date`), so the pyfunc that wraps the champion scores the row returned by FeatureLookup without further date arithmetic. The MLflow model signature declares every feature column so the pyfunc fails fast if the online lookup returns a schema that drifts from training.
-- MLflow pyfunc wrapper is a thin adapter: parse the request, delegate to FeatureLookup, score the F4 champion, return `{forecast_units, p10, p90}`. The mapping is explicit in `src/08b_publish_online_features.py` and documented in the README.
-- Serving endpoint `retail-demand-forecast` on the Feature-Spec-backed pyfunc, autoscaling to zero so Free Edition quota survives.
+- **T001 smoke test (first task)**: on Free Edition with a named CLI profile chosen by the user (never `DEFAULT`), run the F14 entry of the Track B smoke-test list, then drop the scratch objects. It must show that an online lookup by `(store_id, product_id, feature_date)` returns exactly the requested row. If it fails, record in `gates.md` and either (a) restrict F14 to offline-only Feature Spec + request-side features (needs the user's approval, because the caller would send the features), or (b) stop and mark F14 as "needs full workspace", same pattern F7 used. If no workspace is available it is **NOT RUN**, see "Workspace steps" below.
+- New feature table `${var.catalog}.${var.schema}.pos_forecast_features` in Unity Catalog: one row per `(store_id, product_id, feature_date)`, where `feature_date` is the date the F4 features were assembled for, stored as a `YYYY-MM-DD` string. Columns include every feature F4 uses, already computed for that date, so the online lookup returns one row and the pyfunc does no further date arithmetic.
+- `src/08_build_feature_table.py` rebuilds the table after every `demand_forecast` run with 56 `feature_date` rows per `(store, product)`: the last 28 days with sales (backtest) and the 28 days after them (forecast horizon). A scoring request with `sale_date` outside that window returns a documented "feature date out of horizon" error (not a silent fallback).
+- Databricks Feature Store online publishing into **one Lakebase project shared with F9**, because Free Edition allows one per account. F14 does not create a project: the shared one is a documented prerequisite (F9's resources are not in `databricks.yml` yet). F14 publishes into its own schema (`feature_store`) with its own publishing service principal and Postgres role. Daily sync lags the offline table by one pipeline run.
+- The feature table has `primary_keys=['store_id', 'product_id', 'feature_date']` and **no timeseries designation**: the lookup is an exact match. Online serving of a timeseries table returns only the latest row per key and ignores `lookback_window`, so a point-in-time lookup cannot select the row of a requested date.
+- Register the F4 champion with its feature lookup (Feature Spec): input schema is `{store_id, product_id, sale_date}`, `sale_date` a `YYYY-MM-DD` string, features bound to `pos_forecast_features` via `FeatureLookup(table_name='...pos_forecast_features', lookup_key=['store_id', 'product_id', 'sale_date'])`, where `sale_date` matches the `feature_date` key. A request with no matching row gets the out-of-horizon error; the pyfunc must check this itself and not score empty features.
+- **Training/scoring alignment**: the table is built by the same feature code as F4 training (`src/forecast_lib.py`), so the pyfunc that wraps the champion scores the looked-up row without further date arithmetic. The MLflow model signature declares the request and response fields only (the feature client injects the looked-up columns after the signature is evaluated), so the pyfunc fails fast on schema drift through a predict-time check of every feature name, not through the signature.
+- MLflow pyfunc wrapper is a thin adapter: parse the request, take the row the feature lookup returns, score the F4 champion, return `{forecast_units, p10, p90}`. The request-to-lookup mapping is explicit in `src/08b_publish_online_features.py` and documented in the README.
+- Serving endpoint `retail-demand-forecast` on the pyfunc with feature lookup, autoscaling to zero so Free Edition quota survives.
+- **Workspace steps**: every step that needs a workspace and was not run is listed in the Unverified section of `specs/014-model-serving-feature-store/gates.md` and its task is ticked `[X] NOT RUN`. No step uses the `DEFAULT` Databricks profile.
+- **Risk, shared project**: deleting or reconfiguring the Lakebase project affects both F9 and F14, and F9's planned bundle declares that project itself, so whichever is deployed second must adopt the existing one.
 - A feature-freshness view compares online feature `feature_date` with the latest offline `sale_date` and reports the sync lag.
 - README section "Scoring the forecast from outside Databricks" with a `curl` recipe and a note on the feature-freshness SLA.
 - Spring Boot adapter integration, the enriched event `retail.sales.forecast.v1`, the `forecast-client` cache and any Streamlit demo UI are **out of scope** — they are F14b.
 
 **Acceptance criteria**
-- Smoke test T001 passes (or the gates.md fallback is applied).
+- Smoke test T001 passes, or the `gates.md` fallback is applied, or it is recorded NOT RUN; the criteria below that need a workspace are then NOT RUN too.
 - `curl -X POST .../serving-endpoints/retail-demand-forecast/invocations ...` returns a valid prediction given only the id triplet; the server did the feature lookup.
 - Warm latency under 2 s; cold scale-from-zero under 10 s.
 - The feature-freshness view reports a sync lag under one pipeline run.
 
-**Touches.** New `src/08_build_feature_table.py`, `src/08b_publish_online_features.py`, `databricks.yml` (Feature Store table + Lakebase project + serving endpoint resources, the same tier F9 uses), README.
+**Touches.** New `src/08_build_feature_table.py`, `src/08b_publish_online_features.py`, `databricks.yml` (two tasks; no feature table or endpoint bundle resources and no Lakebase project), a `serving/` bundle with the publish and refresh jobs (`specs/014-model-serving-feature-store/contracts/deployment.md`), README.
 
-**Security notes.** The endpoint accepts only token-authenticated callers; token for local calls lives in `.env`. The scoring service principal has invoke-only on the endpoint and read-only on the feature table. Lakebase publishing uses a separate service principal, same pattern as F9. No PII in the request or response.
+**Security notes.** The endpoint accepts only token-authenticated callers; token for local calls lives in `.env`. The scoring service principal has invoke-only on the endpoint and read-only on the feature table. Publishing uses a separate service principal and Postgres role, limited to the `feature_store` schema of the shared Lakebase project, with no rights on F9's objects. No PII in the request or response.
 
 ---
 
@@ -415,18 +447,18 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 
 **Scope**
 - Enable a Vector Search endpoint in the workspace; create `dim_product_catalog_index` embedding `product_name || ' ' || category || ' ' || COALESCE(description, '')`.
-- New notebook `src/07_catalog_vector_index.py` creates and syncs the index from `workspace.retail_demo.dim_product`.
+- New notebook `src/07_catalog_vector_index.py` builds the table `dim_product_catalog` from `workspace.retail_demo.dim_product` and creates and syncs the index from it. It is **run by hand** (widget `mode`): no job task, so `retail_daily` never depends on the service.
 - New Streamlit app `apps/catalog_search/` with a search box, a results grid (product, category, score) and a "why?" expander showing the matched fields.
-- If the Vector Search free-tier quota or endpoint provisioning fails, F15 ships an **embedding-only exercise** instead of a Vector Search equivalent: `ai_query` plus an embedding model generates vectors into a new column `dim_product.embedding`, and the Streamlit app does retrieval **in-memory** on a hundred-row set with cosine similarity. This is clearly labelled "a lesson about embeddings, not a Vector Search replacement" — managed index sync, ANN retrieval, filtering, serving endpoint and ACL propagation are all absent from the fallback, and the README says so. Vector Search semantics are kept for a later retry when a full workspace is available.
+- If the Vector Search free-tier quota or endpoint provisioning fails, F15 ships an **embedding-only exercise** instead of a Vector Search equivalent: `ai_query` plus an embedding model generates vectors into a new table `dim_product_embedding` beside the dimension (`dim_product` is a pipeline materialized view, so it cannot take a column), and the Streamlit app does retrieval **in-memory** on a hundred-row set with cosine similarity. This is clearly labelled "a lesson about embeddings, not a Vector Search replacement" — managed index sync, ANN retrieval, filtering, serving endpoint and ACL propagation are all absent from the fallback, and the README says so. Vector Search semantics are kept for a later retry when a full workspace is available.
 
 **Acceptance criteria**
 - Search returns the top 10 products ranked by similarity; sub-second after index warm-up.
-- The local Streamlit UI runs with the F9-style env setup against the workspace.
+- The local Streamlit UI runs with the F9-style env setup against the workspace, and also in an **offline demo mode** (hashing embedder over the sample products, labelled as such, never the answer to a gate).
 - DuckDB tests validate the SQL that picks the embedded columns (the embedding itself is tested in a smoke on the workspace).
 
-**Touches.** New `apps/catalog_search/`, `src/07_catalog_vector_index.py`, `databricks.yml` (Vector Search endpoint + index resources), tests, README.
+**Touches.** New `apps/catalog_search/`, `src/07_catalog_vector_index.py`, `src/07_catalog_documents.sql`, `src/catalog_search_lib.py`, `scripts/f15_smoke_test.py`, `src/05c_apply_access.sql` (the two new tables), tests, README. `databricks.yml` is **not** changed: the endpoint and index are created by the notebook, because no principal-free bundle declaration is known to work on Free Edition and a quota failure must not break the deploy of everything else (F15 planning, 2026-12-23).
 
-**Security notes.** The index inherits F7 row filters automatically for the dimensional read; no per-user secret. The Streamlit app runs as the viewer, same pattern as F9. Note: F7 row-filter propagation through a Vector Search ANN query must be verified by an end-to-end test as a non-admin user (not just as the owner), because index-side ACL semantics can silently differ from table-side row filters.
+**Security notes.** The index is assumed to honour F7 row filters for the dimensional read (unverified until gate V4 has run as a non-admin user; the catalog tables themselves are chain-wide); no per-user secret. The Streamlit app runs as the viewer, same pattern as F9. Note: F7 row-filter propagation through a Vector Search ANN query must be verified by an end-to-end test as a non-admin user (not just as the owner), because index-side ACL semantics can silently differ from table-side row filters.
 
 ---
 
@@ -483,6 +515,19 @@ If a smoke test fails, the PRD records the finding in that feature's `gates.md` 
 ---
 
 ## F13b. Observability extensions (optional)
+
+**As implemented** (`specs/019-observability-extensions/`; where this differs from the text below, this wins):
+
+- Grafana Alloy reads a log file instead of a Promtail sidecar (end of life). Services are in an override file,
+  `compose.yml` is unchanged, and the panels are a second dashboard that exists only with `local`.
+- The agents export two spans that the adapter creates; their automatic instrumentation is off.
+- Accepted departure 1: the hosted path also runs a Datadog Agent on the laptop; `dd-java-agent.jar` alone ships neither
+  the logs as masked nor the counters.
+- Accepted departure 2: a small publisher sends the stream lag from the laptop, so the local demo can drive the monitor.
+- `make datadog-apply` is a Python script and also needs `DD_APP_KEY` and `DD_SITE`.
+- The export is `src/11_metrics_export.py` in its own paused job, not a task after F12.
+- The masking follows the Odoo logger's rule in separate Java code. Pushgateway is dropped.
+- Datadog, the workspace export and Confluent Cloud are NOT RUN.
 
 **Why.** F13 shipped the core — Prometheus, Grafana, Alertmanager, one alert — intentionally narrow so the day-one walker does not drown. Real-stack observability also wants logs, traces and (for teams that have the plan) a view in Datadog. F13b splits cleanly into two independent sub-paths so neither depends on the other: **(F13b-local)** adds Loki + Tempo to the local stack so logs and traces are visible on a laptop, and **(F13b-dd)** instruments the adapter and the Databricks jobs with Datadog's own agents, shipping metrics + logs + APM straight to Datadog without going through the local Prometheus bridge. The two paths are chosen by env flag, not stacked.
 
