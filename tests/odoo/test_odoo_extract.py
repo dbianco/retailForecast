@@ -475,6 +475,8 @@ def test_log_run_summary_interrupted(odoo, uploader, run_extract, capsys):
     events = stderr_events(capsys)
     assert events[-1]["event"] == "run_summary" and events[-1]["result"] == "interrupted"
     assert "KeyboardInterrupt" in events[-1]["error"]
+    result = next(e for e in events if e["event"] == "model_result" and e["model"] == "crm.lead")
+    assert result["upload"] == "failed" and not result["watermark_saved"]
 
 
 def test_log_state_unreadable_line(odoo, uploader, run_extract, paths, capsys):

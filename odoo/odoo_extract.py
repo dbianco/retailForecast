@@ -50,10 +50,20 @@ from odoo_client import OdooClient, redact
 log = logging.getLogger("odoo.extract")
 
 
+def _mask_fields(value):
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {key: _mask_fields(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mask_fields(item) for item in value]
+    return value
+
+
 class JsonLinesFormatter(logging.Formatter):
     """One JSON object per line: ts, level, logger, event, then the event's fields (contracts/log-events.md).
 
-    The serialised line goes through odoo_client.redact as a second masking layer (research R7).
+    String values pass through odoo_client.redact before JSON encoding as a second masking layer (research R7).
     """
 
     def format(self, record: logging.LogRecord) -> str:
@@ -67,7 +77,7 @@ class JsonLinesFormatter(logging.Formatter):
         fields = getattr(record, "fields", None)
         if isinstance(fields, dict):
             payload.update(fields)
-        safe = {k: redact(v) if isinstance(v, str) else v for k, v in payload.items()}
+        safe = _mask_fields(payload)
         return json.dumps(safe, ensure_ascii=False, default=redact)
 
 
@@ -259,11 +269,8 @@ def run(args, odoo: OdooClient, results: list[dict]) -> None:
             if upload is None:
                 result["upload"] = "skipped_no_volume"
                 continue
-            try:
-                upload(path, rel)
-            except Exception:
-                result["upload"] = "failed"
-                raise
+            result["upload"] = "failed"
+            upload(path, rel)
             result["upload"] = "uploaded"
             watermark = new_watermark(rows, state.get(model))
             if watermark is not None and watermark != state.get(model):

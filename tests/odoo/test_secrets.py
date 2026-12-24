@@ -117,5 +117,7 @@ def test_formatter_masks_before_json_escaping():
     secret = 'sample"key\\with\nnewline'
     odoo_client.register_secret(secret)
     record = logging.LogRecord("odoo", logging.ERROR, "", 1, "model_result", (), None)
-    record.fields = {"error": secret}
-    assert json.loads(odoo_extract.JsonLinesFormatter().format(record))["error"] == "***"
+    record.fields = {"error": secret, "nested": {"items": [secret, "Bearer dummy", 7]}}
+    event = json.loads(odoo_extract.JsonLinesFormatter().format(record))
+    assert event["error"] == "***"
+    assert event["nested"]["items"] == ["***", "***", 7]

@@ -18,7 +18,7 @@ The initial implementation ran offline on 2026-12-23. Commit dc1debb was later p
 3. **T002 Python 3.11 result.** The four new pins installed and imported on Python 3.11.18, and the 29 existing tests passed (recorded under T002). This run used the same 3.11.18 interpreter (`../work/f2-dev`): the full suite passed on it. See T057 above for CI evidence. The separate [bundle check](https://github.com/dbianco/retailForecast/actions/runs/51586878204/job/159442374824) failed before validation on the first attempt because at least one Databricks secret was unavailable.
 4. **T036 seed-script check.** `odoo/seed_odoo_crm.py` is unchanged. A throwaway offline check (`responses`, fake key, redirected `ENV_FILE`) showed that the script still imports, that `create` answered 503 sends one request and raises `OdooRequestError` (not retried), and that `search_count` answered 503 then 200 is retried once and returns. Because the seed script configures no logging handler, an `odoo_retry` event appears there as Python's plain-text last-resort output (`odoo_retry`), as research R6 expects.
 
-## Verification (local, offline, Python 3.11.18)
+## Verification (initial implementation before review fixes, local, offline, Python 3.11.18)
 
 - `python -m pytest -q --durations=5 --cov`: 186 passed (29 existing + 157 in `tests/odoo/`). The coverage table lists only `odoo/odoo_client.py` and `odoo/odoo_extract.py`, both at 100% (threshold 80%). Whole run about 7 s; the slowest entries are the existing generator tests.
 - `python -m pytest tests/odoo -q --durations=10`: 157 passed in about 1.8 s. The slowest test takes 0.04 s (SC-007: under 10 s in total, under 1 s each).
@@ -53,3 +53,9 @@ The initial implementation ran offline on 2026-12-23. Commit dc1debb was later p
 Claude returned PASS with warnings and Codex returned ISSUES. Original reports are preserved under reviews/round-1/. The client now accepts only string error messages and validates the configured retry base against the resolved cap. The extractor counts partial reads without uploading incomplete results and masks string fields before JSON encoding. Regression cases include debug-only errors, credentials with JSON escapes, invalid default limits and a failed second page.
 
 Local Python 3.11 verification after the fixes: 192 tests passed in 12.98 seconds. Statement coverage was 100% for both Odoo modules. Ruff and SQLFluff passed. This result is independent of the Databricks credential check.
+
+## Second implementation review
+
+Both official reviewers passed fae5d5a. [GitHub Actions](https://github.com/dbianco/retailForecast/actions/runs/51589397628) passed lint and tests. Bundle validation stopped at the credential guard before contacting Databricks.
+
+After review, the formatter was updated to mask nested strings and interrupted uploads now report a failed attempt without advancing the watermark. Regression assertions cover both cases. Local verification of these follow-ups passed 192 tests in 13.78 seconds with 100% statement coverage on both modules. Ruff and SQLFluff passed.

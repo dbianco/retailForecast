@@ -59,4 +59,4 @@ Exceptions built from a `requests` exception are raised `from None`.
 | `register_secret(value: str) -> None` | adds a non-empty value to a module-level set |
 | `redact(text: str) -> str` | replaces every registered secret and every `bearer <token>` (case-insensitive) with `***` |
 
-Every exception message and every `extra` field logged by the client passes through `redact`. The extractor's JSON formatter applies `redact` to each serialised line as a second layer. The key must not appear in: any log line, `str(exc)`, `repr(exc)`, or the args of any raised exception (FR-017, tested in `tests/odoo/test_secrets.py`).
+Every exception message and every `extra` field logged by the client passes through `redact`. The extractor's JSON formatter applies `redact` recursively to string values before JSON encoding as a second layer. The key must not appear in: any log line, `str(exc)`, `repr(exc)`, or the args of any raised exception (FR-017, tested in `tests/odoo/test_secrets.py`).
