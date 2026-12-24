@@ -17,6 +17,18 @@ never diverge in the files they share.
 approval of the code owner (`.github/CODEOWNERS`). Only the repository owner merges, so open the pull request and wait; do not
 merge your own.
 
+## Before your first feature
+
+The bot drives Spec Kit, and the repository does not version it. Once per checkout (and once in each new `git worktree`):
+
+```bash
+uv tool install specify-cli
+specify init --here --force --integration claude --script sh --ignore-agent-tools --non-interactive
+```
+
+Everything it generates is git-ignored except `.specify/memory/constitution.md`, the project's principles, which every plan is
+checked against. Details and the verified version: "Setup" in [`.sdlc-bot/README.md`](../.sdlc-bot/README.md).
+
 ## From the plan to a merged feature
 
 1. Pick a feature `F<n>` in [`docs/plan.md`](plan.md). Its entry is the source of truth for the intent.
