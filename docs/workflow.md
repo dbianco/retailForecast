@@ -27,7 +27,7 @@ specify init --here --force --integration claude --script sh --ignore-agent-tool
 ```
 
 Everything it generates is git-ignored except `.specify/memory/constitution.md`, the project's principles, which every plan is
-checked against. Details and the verified version: "Setup" in [`.sdlc-bot/README.md`](../.sdlc-bot/README.md).
+checked against. Details, the verified version and how to try a new Spec Kit version before adopting it: "Setup" and "Upgrading Spec Kit" in [`.sdlc-bot/README.md`](../.sdlc-bot/README.md).
 
 ## From the plan to a merged feature
 
