@@ -67,7 +67,8 @@ class JsonLinesFormatter(logging.Formatter):
         fields = getattr(record, "fields", None)
         if isinstance(fields, dict):
             payload.update(fields)
-        return redact(json.dumps(payload, ensure_ascii=False, default=str))
+        safe = {k: redact(v) if isinstance(v, str) else v for k, v in payload.items()}
+        return json.dumps(safe, ensure_ascii=False, default=redact)
 
 
 class _StderrHandler(logging.StreamHandler):
@@ -246,8 +247,10 @@ def run(args, odoo: OdooClient, results: list[dict]) -> None:
         results.append(result)
         try:
             since = None if args.full else state.get(model)
-            rows = list(extract_model(odoo, model, since))
-            result["records"] = len(rows)
+            rows = []
+            for row in extract_model(odoo, model, since):
+                rows.append(row)
+                result["records"] += 1
             if not rows:
                 result["upload"] = "not_needed"
                 continue

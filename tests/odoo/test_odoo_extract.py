@@ -574,3 +574,15 @@ def test_corrupt_state_unreadable_bytes(odoo, uploader, run_extract, paths):
     paths.state.write_bytes(b"\xff\xfe\x00bad")
     assert run_extract("--volume", VOLUME) == 1
     assert odoo.requests == []
+
+
+def test_partial_page_counts_and_hides_debug(odoo, run_extract, paths, make_rows, capsys):
+    odoo.queue("crm.tag", "search_read", make_rows(PAGE), (400, {"debug": "private trace"}))
+    assert run_extract() == 1
+    stderr = capsys.readouterr().err
+    assert "private trace" not in stderr
+    events = [json.loads(line) for line in stderr.splitlines()]
+    failed = next(e for e in events if e.get("model") == "crm.tag")
+    assert failed["records"] == events[-1]["records_total"] == PAGE
+    assert failed["upload"] == "not_attempted"
+    assert not extract_files(paths.out, "crm.tag") and not paths.state.exists()

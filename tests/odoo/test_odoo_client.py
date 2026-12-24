@@ -182,10 +182,18 @@ def test_permanent_message_truncated(odoo, make_client):
     assert "x" * 500 in str(ei.value) and "x" * 501 not in str(ei.value)
 
 
-def test_permanent_non_dict_error_body(odoo, make_client):
-    odoo.queue("crm.lead", "search_read", (400, "plain text error"))
-    with pytest.raises(OdooRequestError, match="plain text error"):
+@pytest.mark.parametrize("body", ["private trace", ["private trace"], {"debug": "private trace"},
+                                  {"message": {"debug": "private trace"}}])
+def test_permanent_error_without_safe_message(odoo, make_client, body):
+    odoo.queue("crm.lead", "search_read", (400, body))
+    with pytest.raises(OdooRequestError, match="No error message provided") as exc:
         make_client().search_read("crm.lead")
+    assert "private trace" not in str(exc.value)
+
+
+def test_default_cap_respects_configured_base(make_client):
+    with pytest.raises(OdooConfigError, match="ODOO_RETRY_MAX_SECONDS"):
+        make_client(retry_base_seconds=31)
 
 
 def test_exhausted(odoo, make_client, sleeps):

@@ -111,3 +111,11 @@ def test_secrets_formatter_masks_at_sink(capsys, fake_key):
     assert fake_key not in err and "abc123" not in err
     line = json.loads(err)
     assert line["oops"] == "***" and line["header"] == "***"
+
+
+def test_formatter_masks_before_json_escaping():
+    secret = 'sample"key\\with\nnewline'
+    odoo_client.register_secret(secret)
+    record = logging.LogRecord("odoo", logging.ERROR, "", 1, "model_result", (), None)
+    record.fields = {"error": secret}
+    assert json.loads(odoo_extract.JsonLinesFormatter().format(record))["error"] == "***"

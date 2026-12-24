@@ -118,10 +118,12 @@ def _odoo_message(resp: requests.Response) -> str:
     """Odoo's error 'message' (never 'debug'), redacted and truncated to 500 characters."""
     try:
         body = resp.json()
-        detail = body.get("message", resp.text) if isinstance(body, dict) else resp.text
+        detail = body.get("message") if isinstance(body, dict) else None
     except ValueError:
-        detail = resp.text
-    return redact(str(detail))[:500]
+        detail = None
+    if not isinstance(detail, str) or not detail.strip():
+        return "No error message provided"
+    return redact(detail)[:500]
 
 
 def _parse_retry_after(value) -> float | None:
@@ -157,7 +159,7 @@ def _setting(arg, arg_name: str, env_name: str, default, kind: type, ok: Callabl
     else:
         raw, name = os.environ.get(env_name), env_name
         if raw is None or str(raw).strip() == "":
-            return kind(default)
+            raw = default
     try:
         if isinstance(raw, bool):
             raise ValueError

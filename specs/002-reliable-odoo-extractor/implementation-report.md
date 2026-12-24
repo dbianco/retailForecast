@@ -1,6 +1,6 @@
 # Implementation report — F2 Reliable Odoo extractor
 
-Written for the coordinator (tasks.md T058) on 2026-12-23. The work was done with `/speckit-implement` on the existing working tree: no commit, push, branch or deployment. No live Odoo or Databricks system was contacted, and no `.env` file or credential was read.
+The initial implementation ran offline on 2026-12-23. Commit dc1debb was later pushed to nsandrin-clean on 2026-12-24 for T057. No deployment ran.
 
 ## Status
 
@@ -8,14 +8,14 @@ Written for the coordinator (tasks.md T058) on 2026-12-23. The work was done wit
 |---|---|
 | T001–T004 (setup) | Already ticked before this run and kept as they were |
 | T005–T056 | Done and verified (see "Verification") |
-| T057 (first CI run of the `test` job) | **Pending.** It needs a push, which has not been authorised. Not started and not waited on. |
+| T057 (CI test job) | PASS on the first attempt for dc1debb. [Python 3.11 dependency installation and pytest with coverage](https://github.com/dbianco/retailForecast/actions/runs/51586878204/job/159442374882) succeeded. The test step took 11 seconds (60-second limit). |
 | T058 (this report) | Done |
 
 ## Items the coordinator must decide or know
 
 1. **F1 contract drift.** `specs/001-ci-pipeline/contracts/ci-checks.md` still documents the `test` command as `python -m pytest -q --durations=5`, while `.github/workflows/ci.yml` now runs `python -m pytest -q --durations=5 --cov` (T049). `specs/001-ci-pipeline/` was not edited. The coordinator should decide whether F1's contract gets a note.
 2. **Branch.** All work stayed on `nsandrin-clean`, not on a `feature/F<n>-<short-name>` branch as docs/plan.md suggests. The branch decision is the coordinator's.
-3. **T002 Python 3.11 result.** The four new pins installed and imported on Python 3.11.18, and the 29 existing tests passed (recorded under T002). This run used the same 3.11.18 interpreter (`../work/f2-dev`): the full suite passed on it. T057 still has to confirm the pins on the CI runner and the `--cov` step's timing against `timeout-minutes: 1`.
+3. **T002 Python 3.11 result.** The four new pins installed and imported on Python 3.11.18, and the 29 existing tests passed (recorded under T002). This run used the same 3.11.18 interpreter (`../work/f2-dev`): the full suite passed on it. See T057 above for CI evidence. The separate [bundle check](https://github.com/dbianco/retailForecast/actions/runs/51586878204/job/159442374824) failed before validation on the first attempt because at least one Databricks secret was unavailable.
 4. **T036 seed-script check.** `odoo/seed_odoo_crm.py` is unchanged. A throwaway offline check (`responses`, fake key, redirected `ENV_FILE`) showed that the script still imports, that `create` answered 503 sends one request and raises `OdooRequestError` (not retried), and that `search_count` answered 503 then 200 is retried once and returns. Because the seed script configures no logging handler, an `odoo_retry` event appears there as Python's plain-text last-resort output (`odoo_retry`), as research R6 expects.
 
 ## Verification (local, offline, Python 3.11.18)
@@ -47,3 +47,9 @@ Written for the coordinator (tasks.md T058) on 2026-12-23. The work was done wit
 - Configuration and CI: `pyproject.toml` and `requirements-test.txt` (T001/T003, before this run), `.github/workflows/ci.yml` (`--cov`), `.gitignore` (adds `.coverage`, `.coverage.*`, `htmlcov/` so local `--cov` runs leave no untracked files)
 - Docs: `README.md`. Under `specs/002-reliable-odoo-extractor/`: `spec.md`, `plan.md`, `research.md`, `contracts/odoo-client.md`, `tasks.md`, and this report
 - Not touched: `specs/001-ci-pipeline/`, other F1 docs, `odoo/seed_odoo_crm.py`, `odoo/requirements.txt`
+
+## Follow-up after the first implementation review
+
+Claude returned PASS with warnings and Codex returned ISSUES. Original reports are preserved under reviews/round-1/. The client now accepts only string error messages and validates the configured retry base against the resolved cap. The extractor counts partial reads without uploading incomplete results and masks string fields before JSON encoding. Regression cases include debug-only errors, credentials with JSON escapes, invalid default limits and a failed second page.
+
+Local Python 3.11 verification after the fixes: 192 tests passed in 12.98 seconds. Statement coverage was 100% for both Odoo modules. Ruff and SQLFluff passed. This result is independent of the Databricks credential check.
