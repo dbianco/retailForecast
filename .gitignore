@@ -37,3 +37,8 @@ extract/
 # Local MLflow runs
 mlruns/
 *.db
+
+# Coverage data (pytest --cov)
+.coverage
+.coverage.*
+htmlcov/

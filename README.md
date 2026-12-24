@@ -82,6 +82,9 @@ To see incremental loading, the generator can hold back the last month. A second
 - **Incremental:** each run asks only for records changed since the previous run, using a `write_date` watermark. Archived records are included, so lost deals arrive too.
 - **Flattened:** each link to another record becomes an id column plus a name column, and Odoo's `false` for empty fields becomes null.
 - **Output:** one JSON Lines file per model and run, uploaded to `/Volumes/workspace/retail_demo/raw/odoo/` with the Databricks SDK.
+- **No change lost:** a model's watermark moves only after its file has been uploaded, and is saved (atomically) before the next model. A run without `--volume` writes local files only and never touches the watermarks. Any failure stops the run with exit status 1.
+- **Resilient:** temporary Odoo errors (timeouts, connection errors, 429, 5xx) on reads are retried with exponential backoff, tuned with `ODOO_RETRY_ATTEMPTS`, `ODOO_RETRY_BASE_SECONDS`, `ODOO_RETRY_MAX_SECONDS` and `ODOO_TIMEOUT_SECONDS` (see `odoo/.env.example`). A rejected API key fails at once. Writes are never retried.
+- **Traceable:** progress is written as JSON lines on standard error: one line per model, one per retry and a final run summary. The API key never appears in them.
 
 The extract runs where it can reach Odoo, such as a laptop or a server on the same network. Free Edition cannot open connections to a private Odoo server, so the files are pushed to it, not pulled.
 
@@ -169,7 +172,7 @@ The whole example runs in about 45 minutes: Databricks Free Edition for the lake
 5. Run `docker compose up -d` in `odoo/`, open http://localhost:8069, create the database `retail_crm` and install the CRM app.
 6. In Odoo, create an API key (avatar > My Preferences > Account Security > New API Key) and put it in `odoo/.env`.
 7. Run `python odoo/seed_odoo_crm.py` to load the teams, 150 companies and 700 opportunities.
-8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel.
+8. Run `databricks auth login` once, then `python odoo/odoo_extract.py --volume /Volumes/workspace/retail_demo/raw`. Rerun the extract whenever you want fresh CRM data; only changes travel. Progress appears as JSON lines on standard error; watermarks move only after a successful upload (never without `--volume`), and temporary Odoo errors are retried according to the `ODOO_RETRY_*` settings.
 
 **Pipeline, model, dashboard and Genie**
 

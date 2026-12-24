@@ -63,7 +63,7 @@ jobs:
           cache-dependency-path: requirements-test.txt
       - run: pip install -r requirements-test.txt
       - name: Run tests (pytest)
-        run: python -m pytest -q --durations=5
+        run: python -m pytest -q --durations=5 --cov
         timeout-minutes: 1
 
   bundle-validate:
