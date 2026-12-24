@@ -15,7 +15,7 @@
 import os
 from pathlib import Path
 
-from crm_ai_lib import build_request_sql, run_fill
+from crm_ai_lib import build_request_sql, run_fill, unpack_answers
 
 ITEMS_VIEW = "crm_ai_items"
 
@@ -34,7 +34,7 @@ def call(items, settings):
     spark.createDataFrame(rows, "input_hash STRING, input_text STRING").createOrReplaceTempView(ITEMS_VIEW)
     # Collected once, and the struct is read here, so no expression evaluates ai_query twice
     answers = spark.sql(build_request_sql(settings, items[0][2], ITEMS_VIEW)).collect()
-    return [(row["input_hash"], row["answer"]["response"], row["answer"]["errorMessage"]) for row in answers]
+    return unpack_answers(answers)
 
 
 # COMMAND ----------
