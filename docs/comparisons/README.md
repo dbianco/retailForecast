@@ -66,7 +66,7 @@ All 17 findings are `severity: warn`. No stage was paused. See
   # from retailForecast root, inside an Orca terminal pane
   orca orchestration worker-start \
     --agent claude \
-    --worktree path:/Users/daniel/src/retailForecast \
+    --worktree path:$PWD \
     --spec "@.sdlc-bot/coordinator.md feature=F1"
   ```
 

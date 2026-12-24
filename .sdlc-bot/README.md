@@ -17,7 +17,7 @@ returns a handle).
 ```bash
 orca orchestration worker-start \
   --agent claude \
-  --worktree path:/Users/daniel/src/retailForecast \
+  --worktree path:$PWD \
   --spec "@.sdlc-bot/coordinator.md feature=F2"
 ```
 
@@ -57,7 +57,7 @@ feature and you want the code written.
 ```bash
 orca orchestration worker-start \
   --agent claude \
-  --worktree path:/Users/daniel/src/retailForecast \
+  --worktree path:$PWD \
   --spec "@.sdlc-bot/implement-coordinator.md feature=F2"
 ```
 
@@ -128,6 +128,31 @@ Reviews are never lost. Every review is written twice with the same content:
 
 So `ls reviews/history/` shows how a review evolved and `diff` between two rounds shows what changed. Each implement reviewer counts its own rounds: if Codex did not run in a round, its numbers fall behind Claude's. Never delete or edit a history file. Commit `reviews/history/` together with the reviews. Features reviewed before this change have no history before the round that was latest at that time.
 
+## Troubleshooting
+
+Things that stopped a run and how each was resolved.
+
+- **`consumer_fenced` on `worker-start`**: the run was taken over by another
+  session. Run `orca orchestration run-use --id <run>` and retry the command.
+- **A Codex reviewer sits on "Hooks need review"** (new or changed hooks): Orca
+  does not type the brief until the screen is answered. Only the person decides
+  whether to trust hooks. The choice is stored per hook in `~/.codex/config.toml`
+  (`[hooks.state."<source>:<event>:0:0"]`); opening `codex` once in the repository
+  and choosing "Trust all and continue" keeps it until a plugin changes its hooks.
+  Do not use `--dangerously-bypass-hook-trust` as a standing setting.
+- **A coordinator asks whether to hand-write `plan.md` and the other design
+  files**: `/speckit-plan` needs the spec-kit templates in `.specify/`, which are
+  not versioned (see "Validation status"). The answer used so far is to hand-write
+  `plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md` and
+  `tasks.md` modelled on an earlier spec, with no constitution check.
+- **A coordinator asks what to do about steps that need a real workspace**:
+  implement everything that can be tested locally, tick those tasks as
+  `[X] ... NOT RUN`, and record each one in the spec's `gates.md`. Never choose a
+  Databricks profile on the user's behalf and never use `DEFAULT` for these steps.
+- **The run repeats a finished review, or stops on an old verdict**: the
+  coordinators read the latest `reviews/*.md`. Delete the files to re-run (both
+  implement reviews, to re-run both reviewers); `reviews/history/` is never state.
+
 ## Files
 
 - `coordinator.md` — doc pipeline prompt.
@@ -137,9 +162,18 @@ So `ls reviews/history/` shows how a review evolved and `diff` between two round
   both Claude and Codex (parameterised by `reviewer=`).
 - `README.md` — this file.
 
+How the work is organised around the bot (branches, who merges, reviews, gates,
+spec status) is in [`docs/workflow.md`](../docs/workflow.md).
+
 ## Validation status
 
-- **Doc pipeline**: validated end-to-end on F1 (single-pass PASS) and F2
-  (converged in four iterations, three pause/resume cycles exercised).
-  See `docs/comparisons/` for F1 artefacts side-by-side.
-- **Implement pipeline**: new, not yet exercised.
+- **Doc pipeline**: validated on F1 (single-pass PASS) and F2 (converged in
+  four iterations, three pause/resume cycles exercised). See
+  `docs/comparisons/` for the F1 artefacts side-by-side.
+- **Both pipelines** have since run on every feature: as of 2026-12-24, 20
+  specs on `dbianco` carry the three doc reviews and 19 carry implement
+  reviews. Most reviews pass after one to five rounds; the rounds are in
+  `reviews/history/` for the features reviewed after that folder existed.
+- **Known gap**: `.specify/` (spec-kit templates, scripts, constitution) is not
+  versioned, so `/speckit-plan` cannot run from a clean clone; see
+  "Troubleshooting".
