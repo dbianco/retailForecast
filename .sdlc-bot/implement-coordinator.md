@@ -11,6 +11,18 @@ You drive an automated implementation pipeline on top of spec-kit artifacts. You
 - `.sdlc-bot/implement-reviewer.md` is the reviewer prompt, used twice (once per reviewer id).
 - Your own identity: `$ORCA_TERMINAL_HANDLE` is your pane; `task-id` and `dispatch-id` are in the preamble you were launched with.
 
+## Preconditions: Spec Kit is initialised
+
+Before anything else, on every wake-up, check this checkout (a new worktree does not have these files):
+
+```bash
+bash .sdlc-bot/check-speckit.sh      # prints one line per problem and exits 1; silent and exit 0 when ready
+```
+
+If anything is printed, send `worker_done` with `--outcome failed`, subject `SDLC pipeline F<n> aborted: spec-kit not initialised`
+(or `Implement F<n> aborted: spec-kit not initialised`) and the body: "Run this in the worktree, then relaunch: `specify init --here --force --integration claude --script sh --ignore-agent-tools --non-interactive`". Do not hand-write
+the design files and do not ask the caller whether to.
+
 ## Lifecycle: re-entrant, state from filesystem
 
 You are invoked once at trigger time and again every time a sub-worker settles. Do not keep your own state file. On every wake-up, derive the pipeline state by inspecting the filesystem, then decide the single next step.

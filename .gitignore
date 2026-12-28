@@ -57,3 +57,10 @@ tmp/
 
 # The sample log of the offline Agent drill (F13b), despite *.log above
 !observability/datadog/drill/samples/adapter.log
+
+# Spec Kit: each developer generates the rest of .specify/ and the /speckit-* skills (in .claude/, ignored above) with
+# `specify init`, see docs/workflow.md. Only the project constitution is shared.
+.specify/*
+!.specify/memory/
+.specify/memory/*
+!.specify/memory/constitution.md
