@@ -6,6 +6,10 @@ global:
 rule_files:
   - /etc/prometheus/rules.yml
 
+# F21: extra scrape jobs; only compose.kafka-lab.yml mounts a file here, so the core targets stay as they are.
+scrape_config_files:
+  - /etc/prometheus/scrape.d/*.yml
+
 alerting:
   alertmanagers:
     - static_configs:

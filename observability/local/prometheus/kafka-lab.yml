@@ -1,0 +1,5 @@
+# Scrape job of the F21 lab exporter. Mounted into /etc/prometheus/scrape.d/ by compose.kafka-lab.yml only.
+scrape_configs:
+  - job_name: kafka-lab
+    static_configs:
+      - targets: ["kafka-lab-exporter:9109"]

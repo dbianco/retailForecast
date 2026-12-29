@@ -1,0 +1,17 @@
+# F21 Kafka lab override, over compose.yml (make f21-monitoring). Adds the lab exporter and its scrape job; nothing else
+# changes. `make f13b-up` replaces it. Paths are relative to this folder.
+services:
+  kafka-lab-exporter:
+    build: ./exporters
+    container_name: retail-kafka-lab-exporter
+    command: ["python", "kafka_lab_exporter.py"]
+    environment:
+      KAFKA_DOCKER_PORT: ${KAFKA_DOCKER_PORT:-9094}
+    volumes:
+      - ./exporters/kafka_lab_exporter.py:/app/kafka_lab_exporter.py:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  prometheus:
+    volumes:
+      - ./prometheus/kafka-lab.yml:/etc/prometheus/scrape.d/kafka-lab.yml:ro

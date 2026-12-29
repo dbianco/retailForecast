@@ -1,0 +1,2 @@
+# Kafka onboarding lab (F21): scripts/kafka_group_consumer.py, kafka_dlq_replay.py and kafka_drill.py. No Spark.
+confluent-kafka[avro,schemaregistry]==2.16.2

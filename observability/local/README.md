@@ -63,6 +63,13 @@ settings.
 **The alert also fires when nothing is published for 5 minutes**, because offset age is all it looks at. Records waiting
 at 0 tells this idle case apart from a stopped consumer.
 
+## Kafka lab dashboard (F21)
+
+`make f21-monitoring` starts the stack above plus a lab exporter and a second dashboard, "Kafka lab" (broker health, lag
+of the practice consumer group, publish rate from the broker's end offsets). `make f21-monitoring-down` removes them. See
+[`docs/kafka/monitoring.md`](../../docs/kafka/monitoring.md) for each metric and what normal looks like, and
+[`docs/kafka/README.md`](../../docs/kafka/README.md) for the lab.
+
 ## Optional extensions (F13b)
 
 `OBSERVABILITY_EXT` selects what runs on top of the stack above: `none` (default), `local` or `datadog`. Set it on the

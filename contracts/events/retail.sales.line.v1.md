@@ -39,6 +39,13 @@ Programs that read those views, outside Unity Catalog's derived objects:
 
 Both feed the F13 local observability stack.
 
+## Readers and writers outside the data path (F21 lab)
+
+`scripts/kafka_group_consumer.py` (group `retail-practice`) reads this topic, and `scripts/kafka_dlq_replay.py` writes
+replayed records back to it, with the header `dlq.replay.of`. Both belong to the local Kafka onboarding lab
+(`docs/kafka/`), run on the local stack only, and feed no table. They add **no lineage step**; a replay duplicates
+records, which F12 stores again.
+
 ## When to update
 
 Update this document when the topic or the table `bronze_sales_stream` gains a consumer.
