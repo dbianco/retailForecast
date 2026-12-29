@@ -45,6 +45,7 @@ How the work is organised (branches, reviews, gates) is in [workflow.md](workflo
 | --- | --- | --- | --- | --- |
 | F13b | Observability extensions: Loki (logs) + Tempo (traces) + Datadog sink | Observability | M | F13 |
 | F14b | Spring Boot forecast-client + enriched event `retail.sales.forecast.v1` + Streamlit demo | ML Serving | M | F11, F14 |
+| F21 | Kafka onboarding lab: guide, monitoring, troubleshooting drills, dead-letter queue, runbooks | Streaming + Operations | M | F11, F12, F13 |
 
 Size: S = up to 2 days, M = 3 to 5 days, L = 1 to 2 weeks, for one developer.
 
@@ -594,3 +595,33 @@ First run in a workspace (2026-12-24, open mode): 599 opportunities labelled wit
 **Touches.** `adapters/pos-adapter/forecast-client/`, `contracts/events/retail.sales.forecast.v1.avsc`, `apps/forecast_demo/`, README.
 
 **Security notes.** The adapter's service principal has invoke-only on the serving endpoint; endpoint token in `.env`. The enriched topic is treated as an analytical signal, not a financial one.
+
+---
+
+## F21. Kafka onboarding lab: guide, monitoring, troubleshooting drills, dead-letter queue, runbooks (optional)
+
+**Why.** A client onboarding session on Kafka integrations covers six topics: architecture and data flows, core components (topics, partitions, producers, consumers, consumer groups), monitoring and alerting, L2/L3 troubleshooting (logs, stuck consumers, dead-letter queues), runbooks and escalation, and follow-up questions. F11, F12, F13 and F13b already give a walker a running local stack, but nothing ties them to those topics, and three of them are missing: a stuck consumer, a dead-letter queue and runbooks. F21 closes the gap so a new team member can practise every item locally, with no Confluent account.
+
+**Finding that shapes the scope.** F12's Spark stream does **not** use a consumer group: it keeps its own checkpoint and commits no offsets, so `kafka-consumer-groups` shows nothing for it and `stream_lag_lib` computes lag from end offsets and its checkpoint (its `group.id` is only required by the client). A consumer group, a rebalance and a stuck consumer therefore need a small consumer of our own.
+
+**User story.** As a new team member who will join Kafka support, I read one guide that maps each concept to our topics, run each troubleshooting drill on my laptop, and find a runbook for every alert and drill, so I arrive at the client's session with questions instead of vocabulary.
+
+**Scope**
+- Guide `docs/kafka/README.md`: architecture and data flow (adapter, `retail.sales.line.v1` with 6 partitions keyed by `basket_id`, Registry, F12 stream, F14b `retail.sales.forecast.v1`), each core component with our real names and a command that shows it (`kafka-topics`, `kafka-consumer-groups`, `kafka-console-consumer` from the F11 stack), and the difference between a consumer group and Spark's checkpoint.
+- A small Python consumer `scripts/kafka_group_consumer.py` with a `group.id`, a `--pause-after` option to simulate a stuck consumer, and `--fail-on-decode` to send undecodable records to the dead-letter topic. Used by the drills; not part of the data path.
+- Monitoring: add to the F13 dashboard panels for publish throughput, lag per partition of that consumer group and broker health (up, partitions offline, under-replicated), a table of every metric with what normal looks like, and the reason for the 300 s threshold.
+- Drills as `make f21-<name>` targets, each with the expected output committed: stuck consumer, poison message (bad Avro payload), Schema Registry down, broker restart.
+- Dead-letter topic `retail.sales.line.v1.dlq` (created by the F11 compose), written by the group consumer with the original key, value, error and offset in headers; a replay command; and a section on how this differs from F12's `decode_error` rows in bronze and when each is right. **F12's runner is not changed.**
+- Runbooks `docs/kafka/runbooks/`: one per alert and drill (symptom, checks, fix, when to escalate), a table of what L1, L2 and L3 do in this repo, and an escalation message template.
+- A glossary and a list of questions to ask the client about their real environment (cluster owner, partition counts, alert thresholds, dead-letter policy, replay rights).
+
+**Acceptance criteria**
+- Each of the six agenda topics has a section in the guide or a runbook that a walker can follow end to end.
+- Every drill runs on the F11 stack and its output matches the committed expected output; every runbook names the drill that reproduces its symptom.
+- A record that cannot be decoded ends up on `retail.sales.line.v1.dlq` with its original bytes and error, and the replay command republishes it to the source topic.
+- The new dashboard panels render on the F13 stack; the F13 alert still fires on its existing stimulus.
+- Nothing in F11, F12 or F13 changes behaviour (their tests and the F12 reconciliation stay as they are).
+
+**Touches.** `docs/kafka/`, `scripts/kafka_group_consumer.py`, `docker-compose.kafka.yml` (the dead-letter topic), `observability/local/` (dashboard and rules), `Makefile`, tests under `tests/kafka_onboarding/`, `docs/plan.md`, `docs/workflow.md`.
+
+**Security notes.** Local stack only. Dead-letter records keep the original payload, which here is synthetic sales data; the guide says a real dead-letter topic can hold personal data and needs the same access rules as its source. Nothing runs against Confluent Cloud or the client's cluster (NOT RUN); thresholds are this demo's, not the client's.
