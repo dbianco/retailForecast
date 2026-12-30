@@ -1,0 +1,14 @@
+published acknowledged=30 consumed=30
+broker stopped
+publish during the outage attempted=30 acknowledged=0 failed=30
+log consumer: broker error: _ALL_BROKERS_DOWN
+broker started
+log broker: INFO [KafkaRaftServer nodeId=1] Kafka Server started (kafka.server.KafkaRaftServer)
+published acknowledged=30
+consumer committed total=60 acknowledged total=60
+lag partition=0 value=0
+lag partition=1 value=0
+lag partition=2 value=0
+lag partition=3 value=0
+lag partition=4 value=0
+lag partition=5 value=0

@@ -71,3 +71,27 @@ f13b-agent-drill:
 # Create or update the Datadog dashboard and monitor (observability/datadog/README.md). Needs an account; not run.
 datadog-apply:
 	$(PYTHON) observability/datadog/apply.py
+
+.PHONY: f21-stuck-consumer f21-poison-message f21-registry-down f21-broker-restart
+# F21 Kafka onboarding lab (docs/kafka/README.md): four drills on the local F11 stack. Each prints a normalized
+# transcript and compares it with docs/kafka/drills/<name>.expected.txt. WAIT=1 pauses for Enter before the fix.
+f21-stuck-consumer:
+	$(PYTHON) scripts/kafka_drill.py stuck-consumer $(if $(WAIT),--wait)
+
+f21-poison-message:
+	$(PYTHON) scripts/kafka_drill.py poison-message $(if $(WAIT),--wait)
+
+f21-registry-down:
+	$(PYTHON) scripts/kafka_drill.py registry-down $(if $(WAIT),--wait)
+
+f21-broker-restart:
+	$(PYTHON) scripts/kafka_drill.py broker-restart $(if $(WAIT),--wait)
+
+.PHONY: f21-monitoring f21-monitoring-down
+# F21 second Grafana dashboard "Kafka lab": the F13 core stack plus the lab exporter (docs/kafka/monitoring.md).
+# `make f13b-up` replaces this override (it removes orphan services).
+f21-monitoring:
+	docker compose -f observability/local/compose.yml -f observability/local/compose.kafka-lab.yml up -d --build
+
+f21-monitoring-down:
+	docker compose -f observability/local/compose.yml up -d --remove-orphans

@@ -1,0 +1,21 @@
+member lab-a partitions=0,1,2,3,4,5
+rebalance lab-a=0,1,2 lab-b=3,4,5
+log broker: INFO [GroupCoordinator 1]: Preparing to rebalance group retail-practice in state PreparingRebalance with old generation <n>
+rebalance lab-a=0,1,2,3,4,5
+member lab-a paused, still in the group
+log consumer: paused 6 partitions after 0 records, still polling
+published acknowledged=30
+lag partition=0 value=5
+lag partition=1 value=5
+lag partition=2 value=5
+lag partition=3 value=5
+lag partition=4 value=5
+lag partition=5 value=5
+group members=1 lag total=30
+lag partition=0 value=0
+lag partition=1 value=0
+lag partition=2 value=0
+lag partition=3 value=0
+lag partition=4 value=0
+lag partition=5 value=0
+fixed: lag 0

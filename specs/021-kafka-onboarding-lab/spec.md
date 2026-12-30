@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Draft
+**Status**: Completed (2026-12-29), workspace gates pending
 
 **Input**: User description: "F21. Kafka onboarding lab: guide, monitoring, troubleshooting drills, dead-letter queue, runbooks (optional)" (full text: `docs/plan.md`, section F21).
 

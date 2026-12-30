@@ -1,0 +1,32 @@
+published partition=2 good=3 bad=1 good=2
+consumer without dead-letter (first run) exit=1
+log consumer: stopping: cannot decode topic=retail.sales.line.v1 partition=2 offset=<n> reason=corrupt payload
+consumer without dead-letter (second run) exit=1
+log consumer: stopping: cannot decode topic=retail.sales.line.v1 partition=2 offset=<n> reason=corrupt payload
+lag partition=0 value=0
+lag partition=1 value=0
+lag partition=2 value=3
+lag partition=3 value=0
+lag partition=4 value=0
+lag partition=5 value=0
+consumer with dead-letter exit=0
+log consumer: dead-letter written topic=retail.sales.line.v1 partition=2 offset=<n> reason=corrupt payload
+dead-letter reason="corrupt payload" original partition=2
+dead-letter bytes identical=yes
+lag partition=0 value=0
+lag partition=1 value=0
+lag partition=2 value=0
+lag partition=3 value=0
+lag partition=4 value=0
+lag partition=5 value=0
+replay replayed=1 skipped=0
+source copy bytes identical=yes dlq.replay.of=2:<offset>
+consumer with dead-letter after replay exit=0
+log consumer: dead-letter written topic=retail.sales.line.v1 partition=2 offset=<n> reason=corrupt payload
+dead-letter records added=2
+lag partition=0 value=0
+lag partition=1 value=0
+lag partition=2 value=0
+lag partition=3 value=0
+lag partition=4 value=0
+lag partition=5 value=0

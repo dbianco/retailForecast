@@ -1,0 +1,15 @@
+schema registry stopped
+published acknowledged=6
+consumer exit=1
+log consumer: stopping: schema registry unavailable (schema registry request failed (ConnectError)) topic=retail.sales.line.v1 partition=2 offset=<n>
+dead-letter records added=0
+unread records=6
+schema registry started
+consumer exit=0
+lag partition=0 value=0
+lag partition=1 value=0
+lag partition=2 value=0
+lag partition=3 value=0
+lag partition=4 value=0
+lag partition=5 value=0
+dead-letter records added=0
