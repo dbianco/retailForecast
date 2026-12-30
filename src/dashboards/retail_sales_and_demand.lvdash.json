@@ -1,0 +1,1459 @@
+{
+  "datasets": [
+    {
+      "displayName": "kpis_last_30_days",
+      "name": "sales1",
+      "queryLines": [
+        "WITH bounds AS (SELECT MAX(sale_date) AS last_day FROM gold_daily_sales),\n",
+        "periods AS (\n",
+        "  SELECT\n",
+        "    CASE WHEN g.sale_date > b.last_day - INTERVAL 30 DAYS THEN 'current' ELSE 'previous' END AS period,\n",
+        "    g.net_revenue, g.units_sold, g.gross_margin\n",
+        "  FROM gold_daily_sales g CROSS JOIN bounds b\n",
+        "  WHERE g.sale_date > b.last_day - INTERVAL 60 DAYS\n",
+        ")\n",
+        "SELECT\n",
+        "  SUM(CASE WHEN period = 'current' THEN net_revenue END) AS revenue,\n",
+        "  SUM(CASE WHEN period = 'current' THEN units_sold END) AS units_sold,\n",
+        "  SUM(CASE WHEN period = 'current' THEN gross_margin END) AS gross_margin,\n",
+        "  SUM(CASE WHEN period = 'current' THEN gross_margin END) / SUM(CASE WHEN period = 'current' THEN net_revenue END) AS margin_pct,\n",
+        "  SUM(CASE WHEN period = 'current' THEN net_revenue END) / SUM(CASE WHEN period = 'previous' THEN net_revenue END) - 1 AS revenue_change_pct,\n",
+        "  SUM(CASE WHEN period = 'current' THEN units_sold END) / SUM(CASE WHEN period = 'previous' THEN units_sold END) - 1 AS units_change_pct\n",
+        "FROM periods"
+      ]
+    },
+    {
+      "displayName": "monthly_revenue_by_category",
+      "name": "sales2",
+      "queryLines": [
+        "SELECT\n",
+        "  sale_month,\n",
+        "  category,\n",
+        "  MEASURE(revenue) AS revenue,\n",
+        "  MEASURE(gross_margin) AS gross_margin\n",
+        "FROM sales_metrics\n",
+        "GROUP BY sale_month, category\n",
+        "ORDER BY sale_month, category"
+      ]
+    },
+    {
+      "displayName": "store_scorecard",
+      "name": "sales3",
+      "queryLines": [
+        "SELECT\n",
+        "  region,\n",
+        "  store_name,\n",
+        "  store_format,\n",
+        "  MEASURE(revenue) AS revenue,\n",
+        "  MEASURE(units_sold) AS units_sold,\n",
+        "  MEASURE(margin_pct) AS margin_pct,\n",
+        "  MEASURE(promo_revenue_share) AS promo_revenue_share\n",
+        "FROM sales_metrics\n",
+        "WHERE sale_date >= DATE '2026-01-01'\n",
+        "GROUP BY region, store_name, store_format\n",
+        "ORDER BY revenue DESC"
+      ]
+    },
+    {
+      "displayName": "promo_lift_by_category",
+      "name": "sales4",
+      "queryLines": [
+        "SELECT\n",
+        "  category,\n",
+        "  discount_pct,\n",
+        "  SUM(promo_days) AS promo_days,\n",
+        "  ROUND(SUM(lift_pct * promo_days) / SUM(promo_days), 3) AS lift_pct\n",
+        "FROM gold_promo_lift\n",
+        "GROUP BY category, discount_pct\n",
+        "ORDER BY category, discount_pct"
+      ]
+    },
+    {
+      "displayName": "actual_and_forecast_weekly",
+      "name": "ds5",
+      "queryLines": [
+        "SELECT\n",
+        "  DATE_TRUNC('WEEK', sale_date) AS week,\n",
+        "  category,\n",
+        "  'actual' AS series,\n",
+        "  SUM(units_sold) AS units,\n",
+        "  CAST(NULL AS DOUBLE) AS units_p10,\n",
+        "  CAST(NULL AS DOUBLE) AS units_p90\n",
+        "FROM gold_daily_sales\n",
+        "WHERE sale_date > (SELECT MAX(sale_date) FROM gold_daily_sales) - INTERVAL 12 WEEKS\n",
+        "GROUP BY ALL\n",
+        "UNION ALL\n",
+        "SELECT\n",
+        "  DATE_TRUNC('WEEK', sale_date) AS week,\n",
+        "  category,\n",
+        "  'forecast' AS series,\n",
+        "  SUM(forecast_units) AS units,\n",
+        "  SUM(forecast_p10) AS units_p10,\n",
+        "  SUM(forecast_p90) AS units_p90\n",
+        "FROM gold_demand_forecast\n",
+        "WHERE demand_type = 'retail'\n",
+        "GROUP BY ALL\n",
+        "UNION ALL\n",
+        "SELECT\n",
+        "  DATE_TRUNC('WEEK', sale_date) AS week,\n",
+        "  category,\n",
+        "  'b2b_contracts' AS series,\n",
+        "  SUM(forecast_units) AS units,\n",
+        "  SUM(forecast_p10) AS units_p10,\n",
+        "  SUM(forecast_p90) AS units_p90\n",
+        "FROM gold_demand_forecast\n",
+        "WHERE demand_type = 'b2b'\n",
+        "GROUP BY ALL\n",
+        "ORDER BY week, category, series"
+      ]
+    },
+    {
+      "displayName": "forecast_watchlist",
+      "name": "ds6",
+      "queryLines": [
+        "SELECT\n",
+        "  st.store_name,\n",
+        "  p.product_name,\n",
+        "  a.category,\n",
+        "  ROUND(a.wape, 3) AS backtest_wape,\n",
+        "  ROUND(a.bias, 3) AS backtest_bias,\n",
+        "  ROUND(f.next_28d_units, 0) AS forecast_next_28_days\n",
+        "FROM forecast_accuracy a\n",
+        "JOIN dim_store st ON a.store_id = st.store_id\n",
+        "JOIN dim_product p ON a.product_id = p.product_id\n",
+        "JOIN (\n",
+        "  SELECT store_id, product_id, SUM(forecast_units) AS next_28d_units\n",
+        "  FROM gold_demand_forecast\n",
+        "  WHERE demand_type = 'retail'\n",
+        "  GROUP BY store_id, product_id\n",
+        ") f ON a.store_id = f.store_id AND a.product_id = f.product_id\n",
+        "ORDER BY a.wape DESC\n",
+        "LIMIT 20"
+      ]
+    },
+    {
+      "displayName": "b2b_open_pipeline",
+      "name": "ds7",
+      "queryLines": [
+        "SELECT\n",
+        "  region,\n",
+        "  stage,\n",
+        "  COUNT(*) AS open_opportunities,\n",
+        "  SUM(expected_revenue) AS pipeline_value,\n",
+        "  SUM(weighted_revenue) AS weighted_value\n",
+        "FROM gold_crm_opportunities\n",
+        "WHERE status = 'pending'\n",
+        "GROUP BY region, stage\n",
+        "ORDER BY region, stage"
+      ]
+    },
+    {
+      "displayName": "retail_vs_b2b_by_quarter",
+      "name": "ds8",
+      "queryLines": [
+        "SELECT\n",
+        "  DATE_TRUNC('QUARTER', month) AS quarter,\n",
+        "  region,\n",
+        "  SUM(retail_revenue) AS retail_revenue,\n",
+        "  SUM(b2b_new_monthly_contract_value) AS b2b_new_monthly_contract_value,\n",
+        "  SUM(b2b_deals_won) AS b2b_deals_won\n",
+        "FROM gold_store_b2b_monthly\n",
+        "GROUP BY ALL\n",
+        "ORDER BY quarter, region"
+      ]
+    },
+    {
+      "displayName": "b2b_win_rate",
+      "name": "ds9",
+      "queryLines": [
+        "SELECT\n",
+        "  industry,\n",
+        "  region,\n",
+        "  COUNT_IF(status = 'won') AS won,\n",
+        "  COUNT_IF(status = 'lost') AS lost,\n",
+        "  COUNT_IF(status = 'won') / NULLIF(COUNT_IF(status IN ('won', 'lost')), 0) AS win_rate,\n",
+        "  ROUND(AVG(CASE WHEN status = 'won' THEN days_to_close END), 0) AS avg_days_to_win\n",
+        "FROM gold_crm_opportunities\n",
+        "GROUP BY industry, region\n",
+        "ORDER BY win_rate DESC"
+      ]
+    },
+    {
+      "displayName": "b2b_lost_reasons",
+      "name": "ds10",
+      "queryLines": [
+        "SELECT lost_reason, COUNT(*) AS deals, SUM(expected_revenue) AS lost_monthly_value\n",
+        "FROM gold_crm_opportunities\n",
+        "WHERE status = 'lost'\n",
+        "GROUP BY lost_reason\n",
+        "ORDER BY deals DESC"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "displayName": "Retail Sales",
+      "layout": [
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "chart0",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales1",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`revenue`)",
+                      "name": "revenue"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Revenue",
+                  "fieldName": "revenue",
+                  "format": {
+                    "abbreviation": "compact",
+                    "currencyCode": "USD",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-currency"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Ingresos · USD"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 4,
+            "y": 0
+          },
+          "widget": {
+            "name": "chart1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales1",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`units_sold`)",
+                      "name": "units_sold"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Units Sold",
+                  "fieldName": "units_sold"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Unidades"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 8,
+            "y": 0
+          },
+          "widget": {
+            "name": "chart2",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales1",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`gross_margin`)",
+                      "name": "gross_margin"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Gross Margin",
+                  "fieldName": "gross_margin",
+                  "format": {
+                    "abbreviation": "compact",
+                    "currencyCode": "USD",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-currency"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Margen bruto · USD"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 8,
+            "y": 2
+          },
+          "widget": {
+            "name": "chart3",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales1",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "AVG(`margin_pct`)",
+                      "name": "avg(margin_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Margin Pct",
+                  "fieldName": "avg(margin_pct)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Margen · %"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 7,
+            "x": 0,
+            "y": 4
+          },
+          "widget": {
+            "name": "chart4",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales2",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`sale_month`",
+                      "name": "sale_month"
+                    },
+                    {
+                      "expression": "`revenue`",
+                      "name": "revenue"
+                    },
+                    {
+                      "expression": "`category`",
+                      "name": "category"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Category",
+                  "fieldName": "category",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "displayName": "Sale Month",
+                  "fieldName": "sale_month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "displayName": "Revenue",
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Ingresos mensuales por categoría · USD"
+                }
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 5,
+            "x": 7,
+            "y": 4
+          },
+          "widget": {
+            "name": "chart5",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales3",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`region`",
+                      "name": "region"
+                    },
+                    {
+                      "expression": "SUM(`revenue`)",
+                      "name": "revenue"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "Region",
+                  "fieldName": "region",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "displayName": "Revenue",
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Ingresos por región · 2026 · USD"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 7,
+            "x": 0,
+            "y": 10
+          },
+          "widget": {
+            "name": "chart6",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales3",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`store_name`",
+                      "name": "store_name"
+                    },
+                    {
+                      "expression": "`revenue`",
+                      "name": "revenue"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "Store Name",
+                  "fieldName": "store_name",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "displayName": "Revenue",
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Ventas por sucursal · 2026 · USD"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 5,
+            "x": 7,
+            "y": 10
+          },
+          "widget": {
+            "name": "chart7",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales4",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`discount_pct`",
+                      "name": "discount_pct"
+                    },
+                    {
+                      "expression": "`lift_pct`",
+                      "name": "lift_pct"
+                    },
+                    {
+                      "expression": "`category`",
+                      "name": "category"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Category",
+                  "fieldName": "category",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "displayName": "Discount Pct",
+                  "fieldName": "discount_pct",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "displayName": "Lift Pct",
+                  "fieldName": "lift_pct",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Efecto de descuentos por categoría"
+                }
+              },
+              "mark": {
+                "layout": "group"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 0,
+            "y": 2
+          },
+          "widget": {
+            "name": "change2",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales1",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "AVG(`revenue_change_pct`)",
+                      "name": "avg(revenue_change_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Var. ingresos · %",
+                  "fieldName": "avg(revenue_change_pct)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Var. ingresos · %"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 4,
+            "y": 2
+          },
+          "widget": {
+            "name": "change6",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sales1",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "AVG(`units_change_pct`)",
+                      "name": "avg(units_change_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Var. unidades · %",
+                  "fieldName": "avg(units_change_pct)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Var. unidades · %"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        }
+      ],
+      "layoutVersion": "GRID_V1",
+      "name": "retailsales",
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "displayName": "Forecast",
+      "layout": [
+        {
+          "position": {
+            "height": 2,
+            "width": 5,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "view5w0",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds5",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`category`",
+                      "name": "category"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "Category",
+                    "fieldName": "category",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Categoría"
+                }
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 12,
+            "x": 0,
+            "y": 2
+          },
+          "widget": {
+            "name": "view5w1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds5",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`week`",
+                      "name": "week"
+                    },
+                    {
+                      "expression": "SUM(`units`)",
+                      "name": "units"
+                    },
+                    {
+                      "expression": "`series`",
+                      "name": "series"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Series",
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "displayName": "Week",
+                  "fieldName": "week",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "displayName": "Units",
+                  "fieldName": "units",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Unidades semanales · ventas y pronóstico de 28 días"
+                }
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 8,
+            "width": 12,
+            "x": 0,
+            "y": 8
+          },
+          "widget": {
+            "name": "view6w2",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds6",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`store_name`",
+                      "name": "store_name"
+                    },
+                    {
+                      "expression": "`product_name`",
+                      "name": "product_name"
+                    },
+                    {
+                      "expression": "`category`",
+                      "name": "category"
+                    },
+                    {
+                      "expression": "`backtest_wape`",
+                      "name": "backtest_wape"
+                    },
+                    {
+                      "expression": "`backtest_bias`",
+                      "name": "backtest_bias"
+                    },
+                    {
+                      "expression": "`forecast_next_28_days`",
+                      "name": "forecast_next_28_days"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "columns": [
+                  {
+                    "displayName": "Store Name",
+                    "fieldName": "store_name"
+                  },
+                  {
+                    "displayName": "Product Name",
+                    "fieldName": "product_name"
+                  },
+                  {
+                    "displayName": "Category",
+                    "fieldName": "category"
+                  },
+                  {
+                    "displayName": "Backtest Wape",
+                    "fieldName": "backtest_wape"
+                  },
+                  {
+                    "displayName": "Backtest Bias",
+                    "fieldName": "backtest_bias"
+                  },
+                  {
+                    "displayName": "Forecast Next 28 Days",
+                    "fieldName": "forecast_next_28_days"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "20 combinaciones de tienda y producto con mayor error histórico"
+                }
+              },
+              "version": 2,
+              "widgetType": "table"
+            }
+          }
+        }
+      ],
+      "layoutVersion": "GRID_V1",
+      "name": "forecast",
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "displayName": "B2B",
+      "layout": [
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "view7w0",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds7",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`pipeline_value`)",
+                      "name": "pipeline_value"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Pipeline Value",
+                  "fieldName": "pipeline_value",
+                  "format": {
+                    "abbreviation": "compact",
+                    "currencyCode": "USD",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-currency"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Oportunidades abiertas · USD"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 4,
+            "y": 0
+          },
+          "widget": {
+            "name": "view7w1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds7",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`weighted_value`)",
+                      "name": "weighted_value"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "value": {
+                  "displayName": "Weighted Value",
+                  "fieldName": "weighted_value",
+                  "format": {
+                    "abbreviation": "compact",
+                    "currencyCode": "USD",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-currency"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Valor ponderado · USD"
+                }
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 4,
+            "x": 8,
+            "y": 0
+          },
+          "widget": {
+            "name": "view8w2",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds8",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`region`",
+                      "name": "region"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "Region",
+                    "fieldName": "region",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Región · evolución trimestral"
+                }
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 6,
+            "x": 0,
+            "y": 2
+          },
+          "widget": {
+            "name": "view7w3",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds7",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`region`",
+                      "name": "region"
+                    },
+                    {
+                      "expression": "SUM(`weighted_value`)",
+                      "name": "weighted_value"
+                    },
+                    {
+                      "expression": "`stage`",
+                      "name": "stage"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Stage",
+                  "fieldName": "stage",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "displayName": "Region",
+                  "fieldName": "region",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "displayName": "Weighted Value",
+                  "fieldName": "weighted_value",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Valor ponderado por región y etapa · USD"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 6,
+            "x": 6,
+            "y": 2
+          },
+          "widget": {
+            "name": "view9w4",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds9",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`industry`",
+                      "name": "industry"
+                    },
+                    {
+                      "expression": "TRY_DIVIDE(SUM(`won`), SUM(`won`)+SUM(`lost`))",
+                      "name": "win_rate"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "Industry",
+                  "fieldName": "industry",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "displayName": "Win Rate",
+                  "fieldName": "win_rate",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Tasa de cierre por industria"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 0,
+            "y": 8
+          },
+          "widget": {
+            "name": "view8w5",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds8",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`quarter`",
+                      "name": "quarter"
+                    },
+                    {
+                      "expression": "SUM(`retail_revenue`)",
+                      "name": "retail_revenue"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "Quarter",
+                  "fieldName": "quarter",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "displayName": "Retail Revenue",
+                  "fieldName": "retail_revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Ventas por trimestre · USD"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 6,
+            "y": 8
+          },
+          "widget": {
+            "name": "view8w6",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds8",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`quarter`",
+                      "name": "quarter"
+                    },
+                    {
+                      "expression": "SUM(`b2b_new_monthly_contract_value`)",
+                      "name": "b2b_new_monthly_contract_value"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "Quarter",
+                  "fieldName": "quarter",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "displayName": "B2B New Monthly Contract Value",
+                  "fieldName": "b2b_new_monthly_contract_value",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Nuevos contratos mensuales por trimestre · USD"
+                }
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 12,
+            "x": 0,
+            "y": 13
+          },
+          "widget": {
+            "name": "view10w7",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds10",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`lost_reason`",
+                      "name": "lost_reason"
+                    },
+                    {
+                      "expression": "`deals`",
+                      "name": "deals"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "Lost Reason",
+                  "fieldName": "lost_reason",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "displayName": "Deals",
+                  "fieldName": "deals",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "Oportunidades perdidas por motivo"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        }
+      ],
+      "layoutVersion": "GRID_V1",
+      "name": "b2b",
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}

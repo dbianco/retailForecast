@@ -26,7 +26,7 @@ resources:
   jobs:
     retail_daily:
       name: retail-demo-daily
-      description: Refresh the sales pipeline, then retrain the demand forecast and score the next 28 days
+      description: Refresh the sales pipeline, retrain the demand forecast and score the next 28 days, then refresh the pipeline again for stock cover
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
         timezone_id: America/Argentina/Cordoba
@@ -43,6 +43,12 @@ resources:
             base_parameters:
               catalog: workspace
               schema: retail_demo
+        # F6: a second update recomputes gold_stock_cover against the forecast written just before (FR-015)
+        - task_key: refresh_stock_cover
+          depends_on:
+            - task_key: demand_forecast
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.retail_pipeline.id}
 
 targets:
   dev:

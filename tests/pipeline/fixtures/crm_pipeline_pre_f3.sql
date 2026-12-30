@@ -1,0 +1,156 @@
+-- Odoo CRM part of the same Lakeflow pipeline (add this file next to retail_pipeline.sql).
+-- Source: JSON Lines files written by odoo/odoo_extract.py into /Volumes/workspace/retail_demo/raw/odoo/<model>/
+-- Each extract holds the records changed since the previous one, so a record can appear in several files:
+-- silver keeps the latest version of each record (highest write_date, then latest extract).
+-- Odoo stores datetimes in UTC.
+
+-- ============ BRONZE: every extracted record version ============
+
+CREATE OR REFRESH STREAMING TABLE bronze_odoo_crm_lead
+COMMENT 'Raw Odoo crm.lead (opportunities) record versions, as extracted through the JSON-2 API'
+AS SELECT *, _metadata.file_path AS source_file
+FROM STREAM read_files(
+  '/Volumes/workspace/retail_demo/raw/odoo/crm_lead/',
+  format => 'json',
+  schemaHints => 'id BIGINT, partner_id BIGINT, team_id BIGINT, user_id BIGINT, stage_id BIGINT, lost_reason_id BIGINT, tag_ids ARRAY<BIGINT>, expected_revenue DOUBLE, probability DOUBLE, active BOOLEAN'
+);
+
+CREATE OR REFRESH STREAMING TABLE bronze_odoo_res_partner
+COMMENT 'Raw Odoo res.partner (business customers) record versions'
+AS SELECT *, _metadata.file_path AS source_file
+FROM STREAM read_files(
+  '/Volumes/workspace/retail_demo/raw/odoo/res_partner/',
+  format => 'json',
+  schemaHints => 'id BIGINT, country_id BIGINT, category_id ARRAY<BIGINT>, active BOOLEAN'
+);
+
+-- ============ SILVER: current version, typed ============
+
+CREATE OR REFRESH MATERIALIZED VIEW silver_crm_opportunities (
+  CONSTRAINT revenue_not_negative EXPECT (expected_revenue >= 0) ON VIOLATION DROP ROW,
+  CONSTRAINT has_customer EXPECT (customer_id IS NOT NULL)
+)
+COMMENT 'Current state of each Odoo opportunity. expected_revenue = expected monthly contract value in USD'
+AS SELECT
+  id AS opportunity_id,
+  name AS opportunity_name,
+  type,
+  partner_id AS customer_id,
+  partner_id_name AS customer_name,
+  team_id_name AS team_name,
+  user_id_name AS salesperson,
+  stage_id_name AS stage,
+  tag_ids,
+  expected_revenue,
+  probability,
+  won_status AS status,
+  active,
+  lost_reason_id_name AS lost_reason,
+  CAST(date_open AS TIMESTAMP) AS opened_at,
+  CAST(date_deadline AS DATE) AS expected_close_date,
+  CAST(date_closed AS TIMESTAMP) AS closed_at,
+  CAST(write_date AS TIMESTAMP) AS odoo_write_date
+FROM bronze_odoo_crm_lead
+QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1;
+
+CREATE OR REFRESH MATERIALIZED VIEW dim_crm_tag
+COMMENT 'Odoo CRM tags. Tags named "S04 Nueva Cordoba" link an opportunity to the store that serves it'
+AS SELECT
+  id AS tag_id,
+  name AS tag_name,
+  NULLIF(regexp_extract(name, '^(S[0-9]{2}) ', 1), '') AS store_id
+FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/crm_tag/', format => 'json')
+QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
+
+CREATE OR REFRESH MATERIALIZED VIEW dim_crm_industry
+COMMENT 'Odoo contact tags used as the customer industry (Restaurant, Hotel, Cafe...)'
+AS SELECT id AS industry_id, name AS industry
+FROM read_files('/Volumes/workspace/retail_demo/raw/odoo/res_partner_category/', format => 'json')
+QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY write_date DESC, _extracted_at DESC) = 1;
+
+CREATE OR REFRESH MATERIALIZED VIEW dim_crm_customer
+COMMENT 'Business customers from Odoo (companies), current version, with industry'
+AS WITH latest AS (
+  SELECT *
+  FROM bronze_odoo_res_partner
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY CAST(write_date AS TIMESTAMP) DESC, _extracted_at DESC) = 1
+)
+SELECT
+  l.id AS customer_id,
+  l.name AS customer_name,
+  l.city,
+  l.country_id_name AS country,
+  i.industry,
+  l.active
+FROM latest l
+LEFT JOIN dim_crm_industry i ON i.industry_id = try_element_at(l.category_id, 1);
+
+-- ============ GOLD: CRM joined with the retail model ============
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_crm_opportunities
+COMMENT 'B2B opportunities from Odoo CRM with customer industry and the store and region that serve them. Amounts are expected monthly contract values in USD'
+AS WITH opportunity_store AS (
+  SELECT x.opportunity_id, MIN(t.store_id) AS store_id
+  FROM (SELECT opportunity_id, explode(tag_ids) AS tag_id FROM silver_crm_opportunities) x
+  JOIN dim_crm_tag t ON t.tag_id = x.tag_id
+  WHERE t.store_id IS NOT NULL
+  GROUP BY x.opportunity_id
+)
+SELECT
+  o.opportunity_id,
+  o.opportunity_name,
+  o.customer_id,
+  o.customer_name,
+  c.industry,
+  os.store_id,
+  st.store_name,
+  st.region,
+  o.team_name,
+  o.salesperson,
+  o.stage,
+  o.status,                                   -- won, lost or pending (open)
+  o.expected_revenue,
+  o.probability,
+  ROUND(o.expected_revenue * o.probability / 100, 2) AS weighted_revenue,
+  CAST(o.opened_at AS DATE) AS opened_date,
+  o.expected_close_date,
+  CAST(o.closed_at AS DATE) AS closed_date,
+  DATEDIFF(CAST(o.closed_at AS DATE), CAST(o.opened_at AS DATE)) AS days_to_close,
+  o.lost_reason
+FROM silver_crm_opportunities o
+LEFT JOIN opportunity_store os ON o.opportunity_id = os.opportunity_id
+LEFT JOIN dim_store st ON os.store_id = st.store_id
+LEFT JOIN dim_crm_customer c ON o.customer_id = c.customer_id
+WHERE o.type = 'opportunity';
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_store_b2b_monthly
+COMMENT 'Per store and month: retail revenue from the point of sale next to B2B contracts won and lost in Odoo CRM'
+AS WITH retail AS (
+  SELECT store_id, CAST(DATE_TRUNC('MONTH', sale_date) AS DATE) AS month, SUM(net_revenue) AS retail_revenue
+  FROM gold_daily_sales
+  GROUP BY ALL
+),
+b2b AS (
+  SELECT
+    store_id,
+    CAST(DATE_TRUNC('MONTH', closed_date) AS DATE) AS month,
+    COUNT_IF(status = 'won') AS b2b_deals_won,
+    COUNT_IF(status = 'lost') AS b2b_deals_lost,
+    SUM(CASE WHEN status = 'won' THEN expected_revenue ELSE 0 END) AS b2b_new_monthly_contract_value
+  FROM gold_crm_opportunities
+  WHERE closed_date IS NOT NULL AND store_id IS NOT NULL
+  GROUP BY ALL
+)
+SELECT
+  r.store_id,
+  st.store_name,
+  st.region,
+  r.month,
+  ROUND(r.retail_revenue, 2) AS retail_revenue,
+  COALESCE(b.b2b_deals_won, 0) AS b2b_deals_won,
+  COALESCE(b.b2b_deals_lost, 0) AS b2b_deals_lost,
+  COALESCE(b.b2b_new_monthly_contract_value, 0) AS b2b_new_monthly_contract_value,
+  b.b2b_deals_won / NULLIF(b.b2b_deals_won + b.b2b_deals_lost, 0) AS b2b_win_rate
+FROM retail r
+JOIN dim_store st ON r.store_id = st.store_id
+LEFT JOIN b2b b ON r.store_id = b.store_id AND r.month = b.month;

@@ -9,10 +9,18 @@ regional B2B teams. This script creates, through the JSON-2 API:
   - 150 business customers in the stores' cities
   - ~700 opportunities opened between Jan 2025 and Nov 2026: won, lost, and still open
 
+It also creates three manual custom fields on crm.lead and one inherited form view, with no
+custom module (F5, ensure_b2b_fields): x_b2b_category (selection of the 5 product categories),
+x_contract_start and x_contract_end (dates; an empty end means an ongoing contract). They appear in
+a "B2B contract" group on the opportunity form.
+
 Usage (with ODOO_URL, ODOO_DB, ODOO_API_KEY set, see odoo_client.py):
     python seed_odoo_crm.py                      # uses ../data/stores/stores.csv
     python seed_odoo_crm.py --stores path/to/stores.csv
-Run it once on an empty database; it stops if opportunities already exist.
+    python seed_odoo_crm.py --fields-only        # only create the B2B fields and view (idempotent)
+Run it once on an empty database; it stops if opportunities already exist. --fields-only is the
+rollout path for a database seeded before F5: it does not check for opportunities and writes no
+records other than the field and view definitions.
 """
 from __future__ import annotations
 
@@ -58,6 +66,60 @@ def dt(d: date, hour: int = 10) -> str:
     return datetime(d.year, d.month, d.day, hour).strftime("%Y-%m-%d %H:%M:%S")
 
 
+B2B_CATEGORIES = ["Beverages", "Snacks", "Dairy", "Household", "Personal Care"]  # = dim_product.category
+B2B_FIELDS = {
+    "x_b2b_category": {"ttype": "selection", "field_description": "Product category",
+                       "selection_ids": [[0, 0, {"value": c, "name": c, "sequence": i}]
+                                         for i, c in enumerate(B2B_CATEGORIES, start=1)]},
+    "x_contract_start": {"ttype": "date", "field_description": "Contract start"},
+    "x_contract_end": {"ttype": "date", "field_description": "Contract end",
+                       "help": "Last delivery day. Leave empty for an ongoing contract."},
+}
+B2B_VIEW_NAME = "crm.lead.form.b2b.contract"
+# Inherits crm.crm_lead_view_form: a "B2B contract" group right after the title area that holds the
+# expected revenue. The xpath is checked against Odoo 19 in quickstart V-O1 (operator).
+B2B_VIEW_ARCH = """<data>
+  <xpath expr="//sheet/group[1]" position="before">
+    <group string="B2B contract" name="b2b_contract">
+      <field name="x_b2b_category"/>
+      <field name="x_contract_start"/>
+      <field name="x_contract_end"/>
+    </group>
+  </xpath>
+</data>"""
+
+
+def ensure_b2b_fields(odoo) -> dict[str, int]:
+    """Create the missing B2B custom fields on crm.lead and the inherited form view; return their ids
+    (keys: the field names and "view"). Idempotent: fields are looked up by model and name, the view
+    by name, and only what is missing is created. An installed view whose arch differs from
+    B2B_VIEW_ARCH (ignoring whitespace) gets the current arch written, so a fixed xpath takes effect
+    on a re-run against the same database."""
+    existing = {r["name"]: r["id"] for r in odoo.search_read(
+        "ir.model.fields", [["model", "=", "crm.lead"], ["name", "in", list(B2B_FIELDS)]], ["name"])}
+    missing = [name for name in B2B_FIELDS if name not in existing]
+    if missing:
+        model_id = odoo.search_read("ir.model", [["model", "=", "crm.lead"]], ["id"])[0]["id"]
+        new_ids = odoo.create("ir.model.fields", [
+            {"name": name, "model_id": model_id, "state": "manual", **B2B_FIELDS[name]} for name in missing])
+        existing.update(zip(missing, new_ids))
+    ids = {name: existing[name] for name in B2B_FIELDS}
+
+    views = odoo.search_read("ir.ui.view", [["name", "=", B2B_VIEW_NAME]], ["id", "arch"])
+    if views:
+        ids["view"] = views[0]["id"]
+        if "".join((views[0].get("arch") or "").split()) != "".join(B2B_VIEW_ARCH.split()):
+            odoo.call("ir.ui.view", "write", ids=[ids["view"]], vals={"arch": B2B_VIEW_ARCH})
+    else:
+        parent = odoo.search_read("ir.model.data", [["module", "=", "crm"], ["name", "=", "crm_lead_view_form"]],
+                                  ["res_id"])[0]["res_id"]
+        ids["view"] = odoo.create("ir.ui.view", [{
+            "name": B2B_VIEW_NAME, "model": "crm.lead", "type": "form", "inherit_id": parent,
+            "arch": B2B_VIEW_ARCH,
+        }])[0]
+    return ids
+
+
 def by_name(client: OdooClient, model: str, domain=None) -> dict[str, int]:
     return {r["name"]: r["id"] for r in client.search_read(model, domain or [], ["name"])}
 
@@ -65,9 +127,17 @@ def by_name(client: OdooClient, model: str, domain=None) -> dict[str, int]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stores", default=str(Path(__file__).resolve().parent.parent / "data/stores/stores.csv"))
+    ap.add_argument("--fields-only", action="store_true",
+                    help="only create the B2B custom fields and form view on crm.lead, then exit")
     args = ap.parse_args()
     rng = np.random.default_rng(SEED)
     odoo = OdooClient()
+
+    if args.fields_only:
+        ids = ensure_b2b_fields(odoo)
+        print(f"B2B fields on crm.lead: {', '.join(f'{k} (id {v})' for k, v in ids.items() if k != 'view')}; "
+              f"view {B2B_VIEW_NAME} (id {ids['view']}) in {odoo.url} / {odoo.db}")
+        return
 
     if odoo.call("crm.lead", "search_count", domain=[["active", "in", [True, False]]]):
         raise SystemExit("This database already has opportunities. Use a fresh database for the demo.")

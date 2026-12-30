@@ -88,3 +88,13 @@ def test_exactly_335_bad_rows(sales):
 def test_data_dir_untouched(runs):
     _, before, after = runs
     assert before == after
+
+
+def test_reconcile_folders_created(runs):
+    """F3 research R14: empty odoo_reconcile/snapshots and approvals folders exist after a run."""
+    (first, second), _, _ = runs
+    for out in (first, second):
+        for folder in ("odoo_reconcile/snapshots", "odoo_reconcile/approvals"):
+            path = out / folder
+            assert path.is_dir(), path
+            assert list(path.iterdir()) == [], path

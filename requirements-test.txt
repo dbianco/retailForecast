@@ -6,3 +6,4 @@ requests==2.34.2
 responses==0.26.3
 pytest-cov==7.1.0
 coverage==7.18.0
+duckdb==2.0.1

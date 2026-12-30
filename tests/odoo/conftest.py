@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import re
+import types
 from pathlib import Path
 
 import pytest
@@ -49,7 +50,11 @@ class FakeOdoo:
     - `queue(model, method, *outcomes)` makes the next requests to that endpoint return the given
       outcomes in order before the normal behaviour: an int status, a (status, body[, headers])
       tuple, a dict/list JSON body (200) or an exception instance (raised by `requests`).
-    - `requests` lists every request as (model, method, json_body).
+    - `requests` lists every request as (model, method, json_body); the body holds `domain` and `context`.
+    - F3: `search` answers ids filtered by the request `domain` (`active in [...]`, `is_company = True`),
+      sorted by `order = "id asc"`, sliced by `offset` and `limit`; `search_count` answers the scoped
+      count. `seed_ids(model, ids, archived=..., companies=...)` seeds such records. Queued outcomes still
+      take precedence per call, so a test can fail one page or return a wrong count.
     """
 
     def __init__(self):
@@ -59,6 +64,42 @@ class FakeOdoo:
 
     def queue(self, model, method, *outcomes):
         self.outcomes.setdefault((model, method), []).extend(outcomes)
+
+    def seed_ids(self, model, ids, archived=(), companies=None):
+        """Add one minimal record per id; ids in `archived` get active=False.
+
+        For res.partner, `companies` (default: every id) get is_company=True and the rest False.
+        """
+        archived = set(archived)
+        companies = set(ids) if companies is None else set(companies)
+        for i in ids:
+            rec = {"id": i, "name": f"{model} {i}", "active": i not in archived}
+            if model == "res.partner":
+                rec["is_company"] = i in companies
+            self.records.setdefault(model, []).append(rec)
+
+    @staticmethod
+    def _matches(record, domain):
+        for term in domain or []:
+            if not isinstance(term, list) or len(term) != 3:
+                continue
+            field, op, value = term
+            if field == "write_date":
+                continue  # handled by search_read only
+            actual = record.get(field, True if field == "active" else False)
+            if op == "in" and actual not in value:
+                return False
+            if op == "=" and actual != value:
+                return False
+        return True
+
+    def _search(self, model, body):
+        rows = [r for r in self.records.get(model, []) if self._matches(r, body.get("domain"))]
+        ids = [r["id"] for r in rows]
+        if body.get("order") == "id asc":
+            ids.sort()
+        offset, limit = body.get("offset", 0), body.get("limit")
+        return ids[offset:offset + limit] if limit else ids[offset:]
 
     def calls(self, model=None, method=None):
         return [r for r in self.requests if (model is None or r[0] == model) and (method is None or r[1] == method)]
@@ -83,7 +124,11 @@ class FakeOdoo:
             rows = rows[offset:offset + limit] if limit else rows[offset:]
             return 200, {}, json.dumps(rows)
         if method == "search_count":
+            if "domain" in body:
+                return 200, {}, json.dumps(len(self._search(model, {"domain": body["domain"]})))
             return 200, {}, json.dumps(len(self.records.get(model, [])))
+        if method == "search":
+            return 200, {}, json.dumps(self._search(model, body))
         if method == "create":
             return 200, {}, json.dumps(list(range(1, len(body.get("vals_list", [])) + 1)))
         return 404, {}, json.dumps({"message": f"unknown method {method}"})
@@ -103,29 +148,54 @@ class FakeOdoo:
 
 
 class FakeUploader:
-    """Records (local_path, relative_path); can fail on a named model."""
+    """Records (local_path, relative_path); can fail on a named model.
+
+    `fail_on` matches F2 extract paths (`odoo/<model_folder>/...`), F3 snapshot paths
+    (`odoo_reconcile/snapshots/<model_folder>/...`) and, with `fail_on = "approvals"`, approval files.
+    `odoo_requests_at_upload` holds the number of Odoo requests made before each upload.
+    """
 
     def __init__(self):
         self.uploads: list[tuple[Path, str]] = []
         self.volumes: list[str] = []
+        self.overwrite: list[bool] = []  # the overwrite flag of each make_uploader call
         self.fail_on: str | None = None
         self.exception: BaseException = RuntimeError("simulated upload failure")
         self.odoo_requests_at_creation: int | None = None
+        self.odoo_requests_at_upload: list[int] = []
+        self._odoo: FakeOdoo | None = None
 
     def factory(self, odoo: FakeOdoo):
-        def make_uploader(volume):
+        self._odoo = odoo
+
+        def make_uploader(volume, overwrite=True):
             self.volumes.append(volume)
+            self.overwrite.append(overwrite)
             self.odoo_requests_at_creation = len(odoo.requests)
             return self.upload
         return make_uploader
 
     def upload(self, local, rel):
-        if self.fail_on and rel.startswith(f"odoo/{self.fail_on.replace('.', '_')}/"):
-            raise self.exception
+        if self.fail_on:
+            folder = self.fail_on.replace(".", "_")
+            if rel.startswith((f"odoo/{folder}/", f"odoo_reconcile/snapshots/{folder}/", f"odoo_reconcile/{folder}/")):
+                raise self.exception
+        if self._odoo is not None:
+            self.odoo_requests_at_upload.append(len(self._odoo.requests))
         self.uploads.append((Path(local), rel))
 
     def models(self):
         return [rel.split("/")[1] for _, rel in self.uploads]
+
+
+class FakeClock:
+    """Stands in for time.monotonic: advances `step` seconds per Odoo request seen (research R13)."""
+
+    def __init__(self, odoo: FakeOdoo, step: float = 2.0):
+        self.odoo, self.step, self.start = odoo, step, 1000.0
+
+    def __call__(self):
+        return self.start + self.step * len(self.odoo.requests)
 
 
 class SleepRecorder:
@@ -171,6 +241,14 @@ def odoo(mocked_http):
     fake = FakeOdoo()
     mocked_http.add_callback(responses.POST, _ENDPOINT, callback=fake)
     return fake
+
+
+@pytest.fixture
+def fake_clock(monkeypatch, odoo):
+    """odoo_extract's time.monotonic advances 2 s per Odoo request (SC-003 budget test, research R13)."""
+    clock = FakeClock(odoo)
+    monkeypatch.setattr(odoo_extract, "time", types.SimpleNamespace(monotonic=clock))
+    return clock
 
 
 @pytest.fixture

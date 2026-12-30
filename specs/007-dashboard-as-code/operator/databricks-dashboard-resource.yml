@@ -1,0 +1,35 @@
+# STAGED SNIPPET for databricks.yml (contract C-B "Intended shape"). Not applied yet.
+#
+# Apply only in the landing change, together with the exported definition file and
+# tests/test_dashboard_definition.py (run-sheet step L2, uncommitted, before checklist step E4;
+# committed only after E4 to E6 pass). Committing it earlier makes
+# `databricks bundle validate` fail on the missing file_path (plan-review warning 1).
+#
+# Two insertions; every other line of databricks.yml stays byte-identical (C-B5):
+#   1. the `variables:` section below as a new top-level block, after the `bundle:` block;
+#   2. the `dashboards:` section below inside `resources:`, after the `jobs:` block
+#      (two-space indent, same level as `pipelines:` and `jobs:`).
+# No literal warehouse id, URL or user value goes into databricks.yml (C-B3). On a workspace
+# without a warehouse of that name, pass --var warehouse_id=<id> on the command line instead.
+
+# --- section 1: variables (new top-level block after bundle:) ---
+variables:
+  catalog:
+    description: Catalog the dashboard reads from. Must equal the pipeline's catalog and the forecast task's catalog parameter.
+    default: workspace
+  schema:
+    description: Schema the dashboard reads from. Must equal the pipeline's schema and the forecast task's schema parameter.
+    default: retail_demo
+  warehouse_id:
+    description: SQL warehouse the dashboard runs on. Override with --var warehouse_id=<id> on other workspaces.
+    lookup:
+      warehouse: "Serverless Starter Warehouse"
+
+# --- section 2: dashboards (inside resources:, after jobs:) ---
+  dashboards:
+    retail_sales_and_demand:
+      display_name: Retail sales and demand
+      file_path: ./src/dashboards/retail_sales_and_demand.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}

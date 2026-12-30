@@ -70,21 +70,57 @@ ORDER BY category, discount_pct;
 
 -- ---------------------------------------------------------------------------
 -- Dataset 5: actual_and_forecast_weekly
--- Widget: line chart, x = week, y = units, color = series (actual vs forecast), filter on category
+-- Widget: line chart, x = week, y = units, color = series (actual vs forecast), filter on category;
+--   band from units_p10 to units_p90 on the forecast weeks (widget description: paste the Note below)
+-- Note: the band is the weekly sum of daily 10th and 90th percentile estimates. It is wider than a
+--   true weekly 80% interval; read it as a cautious range, not as "8 weeks in 10".
+-- Needs the demand_type column, which src/04_demand_forecast.py writes from F5 on (also when it skips
+--   the B2B step because the CRM B2B columns are not deployed yet). Paste this version into the dashboard
+--   only after the forecast job has run once with that notebook; until then keep the previous query.
+-- Series: actual = retail sales; forecast = retail forecast (demand_type = 'retail');
+--   b2b_contracts = known units from won B2B contracts (demand_type = 'b2b'). Total demand = forecast + b2b_contracts.
 -- ---------------------------------------------------------------------------
-SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'actual' AS series, SUM(units_sold) AS units
+SELECT
+  DATE_TRUNC('WEEK', sale_date) AS week,
+  category,
+  'actual' AS series,
+  SUM(units_sold) AS units,
+  CAST(NULL AS DOUBLE) AS units_p10,
+  CAST(NULL AS DOUBLE) AS units_p90
 FROM workspace.retail_demo.gold_daily_sales
 WHERE sale_date > (SELECT MAX(sale_date) FROM workspace.retail_demo.gold_daily_sales) - INTERVAL 12 WEEKS
 GROUP BY ALL
 UNION ALL
-SELECT DATE_TRUNC('WEEK', sale_date) AS week, category, 'forecast' AS series, SUM(forecast_units) AS units
+SELECT
+  DATE_TRUNC('WEEK', sale_date) AS week,
+  category,
+  'forecast' AS series,
+  SUM(forecast_units) AS units,
+  SUM(forecast_p10) AS units_p10,
+  SUM(forecast_p90) AS units_p90
 FROM workspace.retail_demo.gold_demand_forecast
+WHERE demand_type = 'retail'
+GROUP BY ALL
+UNION ALL
+SELECT
+  DATE_TRUNC('WEEK', sale_date) AS week,
+  category,
+  'b2b_contracts' AS series,
+  SUM(forecast_units) AS units,
+  SUM(forecast_p10) AS units_p10,
+  SUM(forecast_p90) AS units_p90
+FROM workspace.retail_demo.gold_demand_forecast
+WHERE demand_type = 'b2b'
 GROUP BY ALL
 ORDER BY week, category, series;
 
 -- ---------------------------------------------------------------------------
 -- Dataset 6: forecast_watchlist
 -- Widget: table of the 20 store/product pairs with the largest backtest error
+-- Needs the demand_type column, which src/04_demand_forecast.py writes from F5 on (also when it skips
+--   the B2B step because the CRM B2B columns are not deployed yet). Paste this version into the dashboard
+--   only after the forecast job has run once with that notebook; until then keep the previous query.
+-- Retail forecast only (demand_type = 'retail'): B2B rows have no product.
 -- ---------------------------------------------------------------------------
 SELECT
   st.store_name,
@@ -99,6 +135,7 @@ JOIN workspace.retail_demo.dim_product p ON a.product_id = p.product_id
 JOIN (
   SELECT store_id, product_id, SUM(forecast_units) AS next_28d_units
   FROM workspace.retail_demo.gold_demand_forecast
+  WHERE demand_type = 'retail'
   GROUP BY store_id, product_id
 ) f ON a.store_id = f.store_id AND a.product_id = f.product_id
 ORDER BY a.wape DESC
@@ -161,3 +198,27 @@ FROM workspace.retail_demo.gold_crm_opportunities
 WHERE status = 'lost'
 GROUP BY lost_reason
 ORDER BY deals DESC;
+
+-- ===========================================================================
+-- Stock page. Requires silver_inventory and gold_stock_cover from src/pipeline/retail_pipeline.sql
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- Dataset 11: stock_cover_watchlist
+-- Widgets: table of pairs by days of cover (lowest first, undefined last), and a counter of pairs below 3 days
+-- Cover = closing stock / (next 7 days of retail forecast / 7); order = lead-time forecast + p90 margin - stock.
+-- ---------------------------------------------------------------------------
+SELECT
+  store_name,
+  product_name,
+  category,
+  closing_stock,
+  days_of_cover,
+  suggested_order_qty,
+  below_threshold,
+  undefined_reason,
+  stock_date,
+  store_id,
+  product_id
+FROM workspace.retail_demo.gold_stock_cover
+ORDER BY days_of_cover IS NULL, days_of_cover, store_id, product_id;
