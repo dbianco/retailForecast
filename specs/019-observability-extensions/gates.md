@@ -24,9 +24,9 @@ L1 to L7, L10 and L11 carry acceptance. L8 and L9 check the hosted path offline.
 
 | Gate | Check | Status |
 | --- | --- | --- |
-| D1 | Metrics, logs and traces of a run appear in Datadog; counter totals are complete | NOT RUN (no account) |
-| D3 | Apply twice leaves one dashboard and one monitor; the API accepts `on_missing_data` | NOT RUN (no account) |
-| D4 | The monitor alerts within the 6-minute stop and resolves | NOT RUN (no account) |
+| D1 | Metrics, logs and traces of a run appear in Datadog; counter totals are complete | PARTIAL (2026-12-31, free account, site `datadoghq.com`): the adapter's log lines (`Run summary` with 3958 published, 0 failed) and the metric `retail.adapter.events.published` were found with `pup`; traces and the completeness of the totals were not checked. A first run was lost: the keys in `.env` had quotes around them and Datadog answered 403 (see the quotes note below) |
+| D3 | Apply twice leaves one dashboard and one monitor; the API accepts `on_missing_data` | PARTIAL (2026-12-31): the first `make datadog-apply` created the dashboard and the monitor and the API accepted both; the second apply was not run |
+| D4 | The monitor alerts within the 6-minute stop and resolves | PASS (2026-12-31, UTC-3): `OBSERVABILITY_EXT=datadog make f13-alert-demo` stopped the consumer at 10:10:54; the local alert fired at 10:14:15 (offset age 308 s) and resolved at 10:18:22 (37.7 s); the Datadog monitor was Triggered at 10:14:22 and Recovered at 10:19:22. It was Triggered again at 10:23:22 and stayed so, because nothing published afterwards and the offset age grows while the stream is idle (by design) |
 | W1 | The export reaches Datadog from the workspace | NOT RUN (no workspace, no account) |
 | W2 | Unconfigured export succeeds; the daily job is unaffected | NOT RUN (no workspace) |
 
@@ -64,3 +64,12 @@ synthetic stream (at most two requests in 25 s). Datadog answered HTTP 403; noth
 involved. The drill override now puts every service and the project's default network on internal networks, and a test
 checks it. This is not a run of any D gate.
 
+## A run against a free Datadog account (2026-12-31)
+
+`make f13b-up OBSERVABILITY_EXT=datadog` and `make f13-backfill` ran against a free account on `datadoghq.com`; logs and
+metrics arrived, so the free plan accepted them. The Agent's log from the failed first run showed `API Key invalid (403)`:
+the values of `DD_API_KEY`, `DD_APP_KEY` and `DD_SITE` in `observability/local/.env` had been written between double
+quotes. `ext.py` refuses a quoted `DD_SITE`, but a quoted key is passed on and Datadog rejects it; write the values
+without quotes. A second source of logs, for the F21 Kafka lab, was added to `observability/datadog/agent/logs.yaml`
+(`service:kafka-lab`, files `tmp/observability/logs/kafka-lab*.log`, written by hand, see `docs/kafka/monitoring.md`);
+the `stuck-consumer` drill's broker, consumer and drill lines were found in Datadog with `pup`.
