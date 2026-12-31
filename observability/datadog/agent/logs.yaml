@@ -4,3 +4,11 @@ logs:
     path: /var/log/adapter/adapter.log
     service: pos-adapter
     start_position: beginning
+
+  # F21 Kafka onboarding lab: broker and Registry lines plus the drill transcript, written by hand into the same folder
+  # (docs/kafka/monitoring.md). Nothing creates these files unless you do.
+  - type: file
+    path: /var/log/adapter/kafka-lab*.log
+    service: kafka-lab
+    source: kafka
+    start_position: beginning

@@ -42,6 +42,23 @@ The only alert is `retail_stream_lag_exceeds_5m` (F13). The lab adds panels, not
 broker panels are watched, not paged. A stuck practice consumer therefore does not raise an alert; see the
 [stuck consumer runbook](runbooks/stuck-consumer.md) and the [alert runbook](runbooks/stream-lag-alert.md).
 
+## Send the lab's logs to Datadog (optional)
+
+Only with the F13b `datadog` extension and a Datadog account (`observability/datadog/README.md`). The Agent also tails
+`tmp/observability/logs/kafka-lab*.log` as `service:kafka-lab`. Nothing creates those files: write the broker and
+Registry lines and a drill's transcript into them yourself.
+
+```bash
+mkdir -p tmp/observability/logs
+docker compose -f docker-compose.kafka.yml logs -f --no-color --since 1s kafka schema-registry \
+  >> tmp/observability/logs/kafka-lab-broker.log &          # stop it with `kill %1` when done
+make f21-stuck-consumer | tee -a tmp/observability/logs/kafka-lab-drill.log
+```
+
+In Datadog Logs, search `service:kafka-lab "Preparing to rebalance"` to see the group coordinator lines. The files hold
+the lab's synthetic data only, but the lines carry host names and local ids. Write `DD_API_KEY` in `.env` without quotes.
+Verified on a free account on 2026-12-31 for the `stuck-consumer` drill only.
+
 ## Why 300 s
 
 F13 fixes the threshold and no earlier document gives a reason, so this is a statement of this demo's choice. F12 reads the
